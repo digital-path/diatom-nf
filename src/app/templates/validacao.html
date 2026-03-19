@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Validação XML x ERP</title>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="validacao.css">
+</head>
+<body>
+  <div class="container">
+    <!-- Header -->
+    <header class="header">
+      <div class="header-content">
+        <div class="header-title">
+          <i class="fas fa-file-invoice"></i>
+          <h1>Validação XML x Pedido ERP</h1>
+        </div>
+        <div class="header-subtitle">
+          Conferência e comparação de dados do documento fiscal
+        </div>
+      </div>
+    </header>
+
+    <!-- Seletor de Cenários -->
+    <section class="scenario-selector">
+      <h3><i class="fas fa-flask"></i> Simular Cenário</h3>
+      <div class="scenario-buttons">
+        <button class="scenario-btn active" data-scenario="1">
+          <i class="fas fa-check-circle"></i>
+          Tudo Certo
+        </button>
+        <button class="scenario-btn" data-scenario="2">
+          <i class="fas fa-box-open"></i>
+          Produtos Faltando
+        </button>
+        <button class="scenario-btn" data-scenario="3">
+          <i class="fas fa-hashtag"></i>
+          Quantidade Diferente
+        </button>
+        <button class="scenario-btn" data-scenario="4">
+          <i class="fas fa-dollar-sign"></i>
+          Valores Diferentes
+        </button>
+        <button class="scenario-btn" data-scenario="5">
+          <i class="fas fa-search"></i>
+          Pedido Não Encontrado
+        </button>
+      </div>
+    </section>
+
+    <!-- Status da Validação -->
+    <section class="status-section" id="statusSection">
+      <!-- Preenchido via JavaScript -->
+    </section>
+
+    <!-- Cards de Informações -->
+    <section class="info-cards">
+      <div class="card xml-card">
+        <div class="card-header">
+          <i class="fas fa-file-code"></i>
+          <h2>Dados do XML</h2>
+        </div>
+        <div class="card-body" id="xmlData">
+          <!-- Preenchido via JavaScript -->
+        </div>
+      </div>
+
+      <div class="card erp-card" id="erpCard">
+        <div class="card-header">
+          <i class="fas fa-database"></i>
+          <h2>Dados do Pedido ERP</h2>
+        </div>
+        <div class="card-body" id="erpData">
+          <!-- Preenchido via JavaScript -->
+        </div>
+      </div>
+    </section>
+
+    <!-- Tabela Comparativa -->
+    <section class="comparison-section" id="comparisonSection">
+      <div class="card comparison-card">
+        <div class="card-header">
+          <i class="fas fa-balance-scale"></i>
+          <h2>Comparação de Itens</h2>
+        </div>
+        <div class="card-body">
+          <div class="table-container">
+            <table class="comparison-table" id="comparisonTable">
+              <thead>
+                <tr>
+                  <th>Status</th>
+                  <th>Código</th>
+                  <th>Produto</th>
+                  <th>Qtd XML</th>
+                  <th>Qtd ERP</th>
+                  <th>Valor Unit. XML</th>
+                  <th>Valor Unit. ERP</th>
+                  <th>Observação</th>
+                </tr>
+              </thead>
+              <tbody id="comparisonBody">
+                <!-- Preenchido via JavaScript -->
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Resumo de Valores -->
+    <section class="totals-section" id="totalsSection">
+      <div class="totals-grid">
+        <div class="total-card xml-total">
+          <div class="total-label">Total XML</div>
+          <div class="total-value" id="totalXml">R$ 0,00</div>
+        </div>
+        <div class="total-card erp-total">
+          <div class="total-label">Total ERP</div>
+          <div class="total-value" id="totalErp">R$ 0,00</div>
+        </div>
+        <div class="total-card diff-total" id="diffCard">
+          <div class="total-label">Diferença</div>
+          <div class="total-value" id="totalDiff">R$ 0,00</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Ação do Sistema -->
+    <section class="action-section" id="actionSection">
+      <!-- Preenchido via JavaScript -->
+    </section>
+
+    <!-- Botões de Ação do Usuário -->
+    <section class="user-actions-section" id="userActionsSection">
+      <div class="user-actions-card">
+        <div class="user-actions-header">
+          <i class="fas fa-hand-pointer"></i>
+          <h2>Acao Requerida</h2>
+        </div>
+        <div class="user-actions-body">
+          <div class="user-actions-buttons" id="userActionsButtons">
+            <!-- Preenchido via JavaScript -->
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Modal de Confirmacao -->
+    <div class="modal-overlay" id="modalOverlay">
+      <div class="modal" id="confirmModal">
+        <div class="modal-header" id="modalHeader">
+          <i class="fas fa-question-circle"></i>
+          <h3 id="modalTitle">Confirmar Acao</h3>
+        </div>
+        <div class="modal-body">
+          <p id="modalMessage">Tem certeza que deseja realizar esta acao?</p>
+          <div class="modal-details" id="modalDetails"></div>
+        </div>
+        <div class="modal-footer">
+          <button class="modal-btn cancel" id="modalCancel">
+            <i class="fas fa-times"></i> Cancelar
+          </button>
+          <button class="modal-btn confirm" id="modalConfirm">
+            <i class="fas fa-check"></i> Confirmar
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal de Observacao -->
+    <div class="modal-overlay" id="observationModalOverlay">
+      <div class="modal observation-modal" id="observationModal">
+        <div class="modal-header warning">
+          <i class="fas fa-edit"></i>
+          <h3>Adicionar Observacao</h3>
+        </div>
+        <div class="modal-body">
+          <p>Descreva o motivo da rejeicao ou pendencia:</p>
+          <textarea id="observationText" placeholder="Digite sua observacao aqui..." rows="4"></textarea>
+        </div>
+        <div class="modal-footer">
+          <button class="modal-btn cancel" id="observationCancel">
+            <i class="fas fa-times"></i> Cancelar
+          </button>
+          <button class="modal-btn confirm warning" id="observationConfirm">
+            <i class="fas fa-paper-plane"></i> Enviar
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Toast de Notificacao -->
+    <div class="toast-container" id="toastContainer"></div>
+  </div>
+
+  <script src="validacao.js"></script>
+</body>
+</html>
+

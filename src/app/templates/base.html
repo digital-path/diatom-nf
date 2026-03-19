@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Gestao de XMLs - Notas Fiscais</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <link rel="stylesheet" href="{{ url_for('static', path='css/xmls.css') }}">
+</head>
+<body>
+  <div class="container">
+    <!-- Header -->
+    <header class="header">
+      <div class="header-content">
+        <div class="header-title">
+          <i class="fas fa-file-invoice"></i>
+          <div>
+            <h1>Gestao de XMLs</h1>
+            <p>Notas Fiscais Recebidas</p>
+          </div>
+        </div>
+        <div class="header-actions">
+          <a href="{{ url_for('upload') }}" class="btn-upload">
+            <i class="fas fa-cloud-upload-alt"></i>
+            Enviar XMLs
+          </a>
+          <button class="btn-refresh" id="btnRefresh">
+            <i class="fas fa-sync-alt"></i>
+            Atualizar
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Filtros e Busca -->
+    <section class="filters-section">
+      <div class="search-box">
+        <i class="fas fa-search"></i>
+        <input type="text" id="searchInput" placeholder="Buscar por numero, chave ou fornecedor...">
+      </div>
+      <div class="filters">
+        <div class="filter-group">
+          <label>Status</label>
+          <select id="filterStatus">
+            <option value="">Todos</option>
+            <option value="pendente">Pendente</option>
+            <option value="validado">Validado</option>
+            <option value="divergente">Divergente</option>
+            <option value="rejeitado">Rejeitado</option>
+            <option value="processando">Processando</option>
+          </select>
+        </div>
+        <div class="filter-group">
+          <label>Periodo</label>
+          <select id="filterPeriod">
+            <option value="">Todos</option>
+            <option value="hoje">Hoje</option>
+            <option value="semana">Esta Semana</option>
+            <option value="mes">Este Mes</option>
+          </select>
+        </div>
+        <div class="filter-group">
+          <label>Ordenar</label>
+          <select id="filterSort">
+            <option value="recente">Mais Recentes</option>
+            <option value="antigo">Mais Antigos</option>
+            <option value="valor_desc">Maior Valor</option>
+            <option value="valor_asc">Menor Valor</option>
+          </select>
+        </div>
+      </div>
+    </section>
+
+    <!-- Resumo/Cards -->
+    <section class="summary-section">
+      <div class="summary-card total">
+        <div class="summary-icon">
+          <i class="fas fa-layer-group"></i>
+        </div>
+        <div class="summary-info">
+          <span class="summary-value" id="totalXmls">0</span>
+          <span class="summary-label">Total XMLs</span>
+        </div>
+      </div>
+      <div class="summary-card pending">
+        <div class="summary-icon">
+          <i class="fas fa-clock"></i>
+        </div>
+        <div class="summary-info">
+          <span class="summary-value" id="totalPending">0</span>
+          <span class="summary-label">Pendentes</span>
+        </div>
+      </div>
+      <div class="summary-card success">
+        <div class="summary-icon">
+          <i class="fas fa-check-circle"></i>
+        </div>
+        <div class="summary-info">
+          <span class="summary-value" id="totalValidated">0</span>
+          <span class="summary-label">Validados</span>
+        </div>
+      </div>
+      <div class="summary-card warning">
+        <div class="summary-icon">
+          <i class="fas fa-exclamation-triangle"></i>
+        </div>
+        <div class="summary-info">
+          <span class="summary-value" id="totalDivergent">0</span>
+          <span class="summary-label">Divergentes</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Lista de XMLs -->
+    <section class="list-section">
+      <div class="list-header">
+        <h2><i class="fas fa-list"></i> XMLs Recebidos</h2>
+        <span class="list-count" id="listCount">0 registros</span>
+      </div>
+      
+      <!-- Tabela Desktop -->
+      <div class="table-container">
+        <table class="xml-table" id="xmlTable">
+          <thead>
+            <tr>
+              <th>Status</th>
+              <th>Nota Fiscal</th>
+              <th>Chave de Acesso</th>
+              <th>Pedido ERP</th>
+              <th>Fornecedor</th>
+              <th>Valor Total</th>
+              <th>Data Recebimento</th>
+              <th>Acoes</th>
+            </tr>
+          </thead>
+          <tbody id="xmlTableBody">
+            <!-- Preenchido via JavaScript -->
+          </tbody>
+        </table>
+      </div>
+
+      <!-- Cards Mobile -->
+      <div class="cards-container" id="xmlCardsContainer">
+        <!-- Preenchido via JavaScript -->
+      </div>
+
+      <!-- Estado Vazio -->
+      <div class="empty-state hidden" id="emptyState">
+        <i class="fas fa-inbox"></i>
+        <h3>Nenhum XML encontrado</h3>
+        <p>Nao ha registros que correspondam aos filtros selecionados.</p>
+      </div>
+
+      <!-- Loading -->
+      <div class="loading-state hidden" id="loadingState">
+        <i class="fas fa-spinner fa-spin"></i>
+        <p>Carregando XMLs...</p>
+      </div>
+    </section>
+
+    <!-- Paginacao -->
+    <section class="pagination-section" id="paginationSection">
+      <div class="pagination-info">
+        Mostrando <span id="paginationStart">1</span> - <span id="paginationEnd">10</span> de <span id="paginationTotal">0</span>
+      </div>
+      <div class="pagination-controls">
+        <button class="pagination-btn" id="btnPrevPage" disabled>
+          <i class="fas fa-chevron-left"></i>
+        </button>
+        <div class="pagination-pages" id="paginationPages">
+          <!-- Preenchido via JavaScript -->
+        </div>
+        <button class="pagination-btn" id="btnNextPage">
+          <i class="fas fa-chevron-right"></i>
+        </button>
+      </div>
+    </section>
+  </div>
+
+ <script src="{{ url_for('static', path='js/xmls.js') }}"></script>
+</body>
+</html>
+

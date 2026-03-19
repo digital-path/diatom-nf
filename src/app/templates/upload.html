@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Upload de XMLs - Sistema de Validacao</title>
+  <link rel="stylesheet" href="{{ url_for('static', path='css/upload.css') }}">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+</head>
+
+<body>
+  <div class="container">
+    <!-- Header -->
+    <header class="header">
+      <div class="header-content">
+        <div class="header-left">
+          <a href="{{ url_for('index') }}" class="back-link">
+            <i class="fas fa-arrow-left"></i>
+          </a>
+          <div class="header-title">
+            <h1>Upload de XMLs</h1>
+            <p>Envie notas fiscais em lote para processamento</p>
+          </div>
+        </div>
+        <div class="header-actions">
+          <a href="{{ url_for('index') }}" class="btn btn-secondary">
+            <i class="fas fa-list"></i>
+            Ver Lista
+          </a>
+        </div>
+      </div>
+    </header>
+
+    <!-- Upload Section -->
+    <section class="upload-section">
+      <div class="upload-card">
+        <!-- Drop Zone -->
+        <div class="dropzone" id="dropzone">
+          <div class="dropzone-content">
+            <div class="dropzone-icon">
+              <i class="fas fa-cloud-upload-alt"></i>
+            </div>
+            <h2>Arraste arquivos XML aqui</h2>
+            <p>ou clique para selecionar</p>
+            <div class="dropzone-info">
+              <span><i class="fas fa-file-code"></i> Apenas arquivos .xml</span>
+              <span><i class="fas fa-layer-group"></i> Multiplos arquivos permitidos</span>
+              <span><i class="fas fa-weight-hanging"></i> Maximo 10MB por arquivo</span>
+            </div>
+          </div>
+          <input type="file" id="fileInput" accept=".xml" multiple hidden>
+        </div>
+
+        <!-- Quick Stats -->
+        <div class="quick-stats" id="quickStats">
+          <div class="stat-item">
+            <span class="stat-value" id="statTotal">0</span>
+            <span class="stat-label">Arquivos</span>
+          </div>
+          <div class="stat-item">
+            <span class="stat-value" id="statSize">0 KB</span>
+            <span class="stat-label">Tamanho Total</span>
+          </div>
+          <div class="stat-item success">
+            <span class="stat-value" id="statValid">0</span>
+            <span class="stat-label">Validos</span>
+          </div>
+          <div class="stat-item error">
+            <span class="stat-value" id="statInvalid">0</span>
+            <span class="stat-label">Invalidos</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- File List Section -->
+    <section class="file-list-section" id="fileListSection">
+      <div class="file-list-header">
+        <h2><i class="fas fa-folder-open"></i> Arquivos Selecionados</h2>
+        <div class="file-list-actions">
+          <button class="btn btn-outline" id="btnClearAll">
+            <i class="fas fa-trash-alt"></i>
+            Limpar Tudo
+          </button>
+          <button class="btn btn-primary" id="btnSubmit" disabled>
+            <i class="fas fa-paper-plane"></i>
+            Enviar XMLs
+            <span class="btn-count" id="btnCount">0</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="file-list" id="fileList">
+        <!-- Files will be rendered here -->
+      </div>
+    </section>
+
+    <!-- Processing Section -->
+    <section class="processing-section hidden" id="processingSection">
+      <div class="processing-card">
+        <div class="processing-header">
+          <div class="processing-icon">
+            <i class="fas fa-cog fa-spin"></i>
+          </div>
+          <div class="processing-info">
+            <h2>Processando XMLs</h2>
+            <p id="processingStatus">Enviando arquivos...</p>
+          </div>
+        </div>
+
+        <div class="overall-progress">
+          <div class="progress-bar">
+            <div class="progress-fill" id="overallProgressFill"></div>
+          </div>
+          <div class="progress-text">
+            <span id="progressCurrent">0</span> de <span id="progressTotal">0</span> arquivos
+          </div>
+        </div>
+
+        <div class="processing-list" id="processingList">
+          <!-- Processing items will be rendered here -->
+        </div>
+
+        <div class="processing-actions hidden" id="processingActions">
+          <a href="{{ url_for('index') }}" class="btn btn-primary">
+            <i class="fas fa-list"></i>
+            Ver Lista de XMLs
+          </a>
+          <button class="btn btn-secondary" id="btnUploadMore">
+            <i class="fas fa-plus"></i>
+            Enviar Mais
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Results Summary -->
+    <section class="results-section hidden" id="resultsSection">
+      <div class="results-card">
+        <div class="results-header success" id="resultsHeader">
+          <div class="results-icon">
+            <i class="fas fa-check-circle"></i>
+          </div>
+          <div class="results-title">
+            <h2>Upload Concluido</h2>
+            <p id="resultsSubtitle">Todos os arquivos foram processados</p>
+          </div>
+        </div>
+
+        <div class="results-stats">
+          <div class="result-stat success">
+            <i class="fas fa-check"></i>
+            <div class="result-stat-info">
+              <span class="result-stat-value" id="resultSuccess">0</span>
+              <span class="result-stat-label">Enviados com Sucesso</span>
+            </div>
+          </div>
+          <div class="result-stat error">
+            <i class="fas fa-times"></i>
+            <div class="result-stat-info">
+              <span class="result-stat-value" id="resultError">0</span>
+              <span class="result-stat-label">Com Erro</span>
+            </div>
+          </div>
+          <div class="result-stat warning">
+            <i class="fas fa-exclamation"></i>
+            <div class="result-stat-info">
+              <span class="result-stat-value" id="resultWarning">0</span>
+              <span class="result-stat-label">Com Alertas</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="results-actions">
+          <a href="{{ url_for('index') }}" class="btn btn-primary">
+            <i class="fas fa-list"></i>
+            Ver Lista de XMLs
+          </a>
+          <button class="btn btn-secondary" id="btnNewUpload">
+            <i class="fas fa-upload"></i>
+            Novo Upload
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Toast Container -->
+    <div class="toast-container" id="toastContainer"></div>
+  </div>
+
+  <script src="{{ url_for('static', path='js/upload.js') }}"></script>
+</body>
+
+</html>
