@@ -5,7 +5,22 @@ description = "Add your description here"
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
+    "aiosqlite>=0.22.1",
     "fastapi[standard]>=0.135.1",
     "httpx>=0.28.1",
+    "httpx-retries>=0.4.6",
+    "lxml>=6.0.2",
     "sqlalchemy>=2.0.48",
+    "tenacity (>=9.1.4,<10.0.0)",
 ]
+
+[dependency-groups]
+dev = ["isort>=8.0.1", "pytest>=9.0.2", "ruff>=0.15.7", "taskipy>=1.14.1"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+
+[tool.taskipy.tasks]
+check = "ruff check . --fix"
+format = "isort . && ruff format ."
+dev = "fastapi dev main.py"

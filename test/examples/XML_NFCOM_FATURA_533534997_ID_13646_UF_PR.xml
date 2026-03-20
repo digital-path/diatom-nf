@@ -1,0 +1,319 @@
+<nfcomProc versao="1.00"
+	xmlns="http://www.portalfiscal.inf.br/nfcom">
+	<NFCom xmlns="http://www.portalfiscal.inf.br/nfcom">
+		<infNFCom versao="1.00" Id="NFCom41260305872814003660620000000136461058960865">
+			<ide>
+				<cUF>41</cUF>
+				<tpAmb>1</tpAmb>
+				<mod>62</mod>
+				<serie>0</serie>
+				<nNF>13646</nNF>
+				<cNF>5896086</cNF>
+				<cDV>5</cDV>
+				<dhEmi>2026-03-03T12:41:40-03:00</dhEmi>
+				<tpEmis>1</tpEmis>
+				<nSiteAutoriz>0</nSiteAutoriz>
+				<cMunFG>4106902</cMunFG>
+				<finNFCom>0</finNFCom>
+				<tpFat>0</tpFat>
+				<verProc>1.00</verProc>
+			</ide>
+			<emit>
+				<CNPJ>05872814003660</CNPJ>
+				<IE>9096942998</IE>
+				<CRT>3</CRT>
+				<xNome>VOGEL SOL. EM TEL. E INF. S.A.</xNome>
+				<enderEmit>
+					<xLgr>R PASTEUR</xLgr>
+					<nro>463</nro>
+					<xCpl>CONJ 201 ANDAR 02 COND CD ED CENTRO EMPRESA</xCpl>
+					<xBairro>AGUA VERDE</xBairro>
+					<cMun>4106902</cMun>
+					<xMun>CURITIBA</xMun>
+					<CEP>80250104</CEP>
+					<UF>PR</UF>
+				</enderEmit>
+			</emit>
+			<dest>
+				<xNome>VS DATA COMERCIO &amp; DISTRIBUICAO LTDA</xNome>
+				<CNPJ>07268152000119</CNPJ>
+				<indIEDest>1</indIEDest>
+				<IE>9049777059</IE>
+				<enderDest>
+					<xLgr>AV SILVA JARDIM</xLgr>
+					<nro>2600</nro>
+					<xCpl>CJ 204</xCpl>
+					<xBairro>AGUA VERDE</xBairro>
+					<cMun>4106902</cMun>
+					<xMun>CURITIBA</xMun>
+					<CEP>80240020</CEP>
+					<UF>PR</UF>
+				</enderDest>
+			</dest>
+			<assinante>
+				<iCodAssinante>000504254979</iCodAssinante>
+				<tpAssinante>1</tpAssinante>
+				<tpServUtil>2</tpServUtil>
+				<nContrato>A371007896</nContrato>
+				<dContratoIni>2024-08-16</dContratoIni>
+			</assinante>
+			<det nItem="1">
+				<prod>
+					<cProd>0100201</cProd>
+					<xProd>SERVICOS DE DADOS</xProd>
+					<cClass>0100201</cClass>
+					<CFOP>5307</CFOP>
+					<uMed>4</uMed>
+					<qFaturada>1.00</qFaturada>
+					<vItem>739.36</vItem>
+					<vProd>739.36</vProd>
+				</prod>
+				<imposto>
+					<ICMS00>
+						<CST>00</CST>
+						<vBC>739.36</vBC>
+						<pICMS>19.50</pICMS>
+						<vICMS>144.18</vICMS>
+						<pFCP>0.00</pFCP>
+						<vFCP>0.00</vFCP>
+					</ICMS00>
+					<PIS>
+						<CST>01</CST>
+						<vBC>739.36</vBC>
+						<pPIS>0.65</pPIS>
+						<vPIS>4.81</vPIS>
+					</PIS>
+					<COFINS>
+						<CST>01</CST>
+						<vBC>739.36</vBC>
+						<pCOFINS>3.00</pCOFINS>
+						<vCOFINS>22.18</vCOFINS>
+					</COFINS>
+					<FUST>
+						<vBC>568.19</vBC>
+						<pFUST>1.00</pFUST>
+						<vFUST>5.68</vFUST>
+					</FUST>
+					<FUNTTEL>
+						<vBC>568.19</vBC>
+						<pFUNTTEL>0.50</pFUNTTEL>
+						<vFUNTTEL>2.84</vFUNTTEL>
+					</FUNTTEL>
+					<IBSCBS>
+						<CST>000</CST>
+						<cClassTrib>000001</cClassTrib>
+						<gIBSCBS>
+							<vBC>568.19</vBC>
+							<gIBSUF>
+								<pIBSUF>0.10</pIBSUF>
+								<vIBSUF>0.57</vIBSUF>
+							</gIBSUF>
+							<gIBSMun>
+								<pIBSMun>0.00</pIBSMun>
+								<vIBSMun>0.00</vIBSMun>
+							</gIBSMun>
+							<vIBS>0.57</vIBS>
+							<gCBS>
+								<pCBS>0.90</pCBS>
+								<vCBS>5.11</vCBS>
+							</gCBS>
+						</gIBSCBS>
+					</IBSCBS>
+				</imposto>
+			</det>
+			<det nItem="2">
+				<prod>
+					<cProd>0600501</cProd>
+					<xProd>SERVICOS GERENCIAMENTO</xProd>
+					<cClass>0600501</cClass>
+					<uMed>4</uMed>
+					<qFaturada>1.00</qFaturada>
+					<vItem>93.65</vItem>
+					<vProd>93.65</vProd>
+				</prod>
+				<imposto>
+					<indSemCST>1</indSemCST>
+					<FUST>
+						<vBC>0.00</vBC>
+						<pFUST>0.00</pFUST>
+						<vFUST>0.00</vFUST>
+					</FUST>
+					<FUNTTEL>
+						<vBC>0.00</vBC>
+						<pFUNTTEL>0.00</pFUNTTEL>
+						<vFUNTTEL>0.00</vFUNTTEL>
+					</FUNTTEL>
+					<IBSCBS>
+						<CST>410</CST>
+						<cClassTrib>410999</cClassTrib>
+					</IBSCBS>
+				</imposto>
+			</det>
+			<det nItem="3">
+				<prod>
+					<cProd>0801001</cProd>
+					<xProd>LOCACAO DE EQUIPAMENTOS</xProd>
+					<cClass>0801001</cClass>
+					<uMed>4</uMed>
+					<qFaturada>1.00</qFaturada>
+					<vItem>398.13</vItem>
+					<vProd>398.13</vProd>
+				</prod>
+				<imposto>
+					<indSemCST>1</indSemCST>
+					<PIS>
+						<CST>01</CST>
+						<vBC>398.13</vBC>
+						<pPIS>1.65</pPIS>
+						<vPIS>6.57</vPIS>
+					</PIS>
+					<COFINS>
+						<CST>01</CST>
+						<vBC>398.13</vBC>
+						<pCOFINS>7.60</pCOFINS>
+						<vCOFINS>30.26</vCOFINS>
+					</COFINS>
+					<FUST>
+						<vBC>361.30</vBC>
+						<pFUST>1.00</pFUST>
+						<vFUST>3.61</vFUST>
+					</FUST>
+					<FUNTTEL>
+						<vBC>361.30</vBC>
+						<pFUNTTEL>0.50</pFUNTTEL>
+						<vFUNTTEL>1.81</vFUNTTEL>
+					</FUNTTEL>
+					<IBSCBS>
+						<CST>000</CST>
+						<cClassTrib>000001</cClassTrib>
+						<gIBSCBS>
+							<vBC>361.30</vBC>
+							<gIBSUF>
+								<pIBSUF>0.10</pIBSUF>
+								<vIBSUF>0.36</vIBSUF>
+							</gIBSUF>
+							<gIBSMun>
+								<pIBSMun>0.00</pIBSMun>
+								<vIBSMun>0.00</vIBSMun>
+							</gIBSMun>
+							<vIBS>0.36</vIBS>
+							<gCBS>
+								<pCBS>0.90</pCBS>
+								<vCBS>3.25</vCBS>
+							</gCBS>
+						</gIBSCBS>
+					</IBSCBS>
+				</imposto>
+			</det>
+			<total>
+				<vProd>1231.14</vProd>
+				<ICMSTot>
+					<vBC>739.36</vBC>
+					<vICMS>144.18</vICMS>
+					<vICMSDeson>0.00</vICMSDeson>
+					<vFCP>0.00</vFCP>
+				</ICMSTot>
+				<vCOFINS>52.44</vCOFINS>
+				<vPIS>11.38</vPIS>
+				<vFUNTTEL>4.65</vFUNTTEL>
+				<vFUST>9.29</vFUST>
+				<vRetTribTot>
+					<vRetPIS>0.00</vRetPIS>
+					<vRetCofins>0.00</vRetCofins>
+					<vRetCSLL>0.00</vRetCSLL>
+					<vIRRF>0.00</vIRRF>
+				</vRetTribTot>
+				<vDesc>0.00</vDesc>
+				<vOutro>0.00</vOutro>
+				<vNF>1231.14</vNF>
+				<IBSCBSTot>
+					<vBCIBSCBS>929.49</vBCIBSCBS>
+					<gIBS>
+						<gIBSUF>
+							<vDif>0.00</vDif>
+							<vDevTrib>0.00</vDevTrib>
+							<vIBSUF>0.93</vIBSUF>
+						</gIBSUF>
+						<gIBSMun>
+							<vDif>0.00</vDif>
+							<vDevTrib>0.00</vDevTrib>
+							<vIBSMun>0.00</vIBSMun>
+						</gIBSMun>
+						<vIBS>0.93</vIBS>
+					</gIBS>
+					<gCBS>
+						<vDif>0.00</vDif>
+						<vDevTrib>0.00</vDevTrib>
+						<vCBS>8.36</vCBS>
+					</gCBS>
+				</IBSCBSTot>
+				<vTotDFe>1231.14</vTotDFe>
+			</total>
+			<gFat>
+				<CompetFat>202603</CompetFat>
+				<dVencFat>2026-03-20</dVencFat>
+				<dPerUsoIni>2026-02-03</dPerUsoIni>
+				<dPerUsoFim>2026-03-03</dPerUsoFim>
+				<codBarras>846100000120311405040008050425497901533534997002</codBarras>
+				<enderCorresp>
+					<xLgr>AV SILVA JARDIM</xLgr>
+					<nro>2600</nro>
+					<xCpl>CJ 204</xCpl>
+					<xBairro>AGUA VERDE</xBairro>
+					<cMun>4106902</cMun>
+					<xMun>CURITIBA</xMun>
+					<CEP>80240020</CEP>
+					<UF>PR</UF>
+				</enderCorresp>
+				<gPIX>
+					<urlQRCodePIX>00020101021226960014br.gov.bcb.pix2574api.developer.btgpactual.com/pc/p/v2/cobv/f4e23da248b0497590e127cd649415135204000053039865802BR5914VOGEL SOLUCOES6009Sao Paulo61080463600162070503***80950014br.gov.bcb.pix2573api.developer.btgpactual.com/pc/p/v2/rec/05a10c0fbe02444fae3bda567ac6a6896304722F</urlQRCodePIX>
+				</gPIX>
+			</gFat>
+			<autXML>
+				<CNPJ>07268152000119</CNPJ>
+			</autXML>
+			<gRespTec>
+				<CNPJ>24492961000129</CNPJ>
+				<xContato>Sovos Compliance Desenvolvimento de Sistemas</xContato>
+				<email>suporte@sovos.com</email>
+				<fone>1151161350</fone>
+			</gRespTec>
+		</infNFCom>
+		<infNFComSupl>
+			<qrCodNFCom>https://dfe-portal.svrs.rs.gov.br/NFCom/QRCode?chNFCom=41260305872814003660620000000136461058960865&amp;tpAmb=1</qrCodNFCom>
+		</infNFComSupl>
+		<Signature xmlns="http://www.w3.org/2000/09/xmldsig#">
+			<SignedInfo>
+				<CanonicalizationMethod Algorithm="http://www.w3.org/TR/2001/REC-xml-c14n-20010315" />
+				<SignatureMethod Algorithm="http://www.w3.org/2000/09/xmldsig#rsa-sha1" />
+				<Reference URI="#NFCom41260305872814003660620000000136461058960865">
+					<Transforms>
+						<Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature" />
+						<Transform Algorithm="http://www.w3.org/TR/2001/REC-xml-c14n-20010315" />
+					</Transforms>
+					<DigestMethod Algorithm="http://www.w3.org/2000/09/xmldsig#sha1" />
+					<DigestValue>+Lgxu5VJTpRgb9BexNaAKIiYpKE=</DigestValue>
+				</Reference>
+			</SignedInfo>
+			<SignatureValue>EbswVTA0ks+7V+mUIkesdAQwQmEhCp7YmskxgSVBi3aaSMhEmRV6mxuCnBiWeKCJrwBNuXl8mVEGqHO2dp87CNOiJnLNyKOn7zdM2KMcxMQH6CoFHmnV+NVz9CPNRrIi1aKL1Zm/nIVwsRe9qIJC3GnWaCRH4p+5olhVQt1hnSFBExccDbTv4PYxMXKMgGJF7GZ3R/pcGf4z0HMOtrhqL80C+xQCFlSi/Zw9dOaZqaDRnC8bA0fVYc1tub8UiQDaStmeAwCDuYo8L7iKFmlxLBCEwtU2HEFQgCfqpoDLVQpCd/nbMvFv/fqRK39IiBFjhCOxg1kQFEqV6zMxknUFuQ==</SignatureValue>
+			<KeyInfo>
+				<X509Data>
+					<X509Certificate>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</X509Certificate>
+				</X509Data>
+			</KeyInfo>
+		</Signature>
+	</NFCom>
+	<protNFCom versao="1.00"
+		xmlns="http://www.portalfiscal.inf.br/nfcom">
+		<infProt Id="NFCom3412600053774847">
+			<tpAmb>1</tpAmb>
+			<verAplic>RS20260105081314</verAplic>
+			<chNFCom>41260305872814003660620000000136461058960865</chNFCom>
+			<dhRecbto>2026-03-03T13:03:41-03:00</dhRecbto>
+			<nProt>3412600053774847</nProt>
+			<digVal>+Lgxu5VJTpRgb9BexNaAKIiYpKE=</digVal>
+			<cStat>100</cStat>
+			<xMotivo>Autorizado o uso da NFCom </xMotivo>
+		</infProt>
+	</protNFCom>
+</nfcomProc>

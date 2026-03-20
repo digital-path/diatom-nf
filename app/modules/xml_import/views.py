@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Request
 
-from src.app.core.templates import templates
+from app.core.templates import templates
 
 router = APIRouter(tags=["XML Views"])
 

@@ -1,0 +1,111 @@
+from datetime import datetime
+from decimal import Decimal
+from typing import Optional
+
+from pydantic import StringConstraints
+from typing_extensions import Annotated
+
+from app.modules.xml_import.schemas.extract.base import (
+    BaseExtractedSchema,
+    BaseItemSchema,
+)
+
+CNPJStr = Annotated[str, StringConstraints(min_length=14, max_length=14)]
+ChaveNFeStr = Annotated[str, StringConstraints(min_length=44, max_length=44)]
+
+
+class NFeItemSchema(BaseItemSchema):
+    linha: int
+    codigo: str
+    ean: Optional[str] = None
+    descricao: str
+    ncm: Optional[str] = None
+    cest: Optional[str] = None
+    cfop: Optional[str] = None
+    unidade: Optional[str] = None
+    quantidade: Decimal
+    valor_unitario: Decimal
+    valor_total: Decimal
+
+    required_fields = (
+        "linha",
+        "codigo",
+        "descricao",
+        "quantidade",
+        "valor_unitario",
+        "valor_total",
+    )
+
+    @classmethod
+    def from_extracted_data(cls, data: dict) -> "NFeItemSchema":
+        cls.validate_required_fields(data)
+
+        return cls(
+            linha=cls.parse_int(data.get("linha")),
+            codigo=cls.parse_str(data.get("codigo")),
+            ean=cls.parse_str(data.get("ean")),
+            descricao=cls.parse_str(data.get("descricao")),
+            ncm=cls.parse_str(data.get("ncm")),
+            cest=cls.parse_str(data.get("cest")),
+            cfop=cls.parse_str(data.get("cfop")),
+            unidade=cls.parse_str(data.get("unidade")),
+            quantidade=cls.parse_decimal(data.get("quantidade")),
+            valor_unitario=cls.parse_decimal(data.get("valor_unitario")),
+            valor_total=cls.parse_decimal(data.get("valor_total")),
+        )
+
+
+class NFeSchema(BaseExtractedSchema):
+    tipo_documento: str
+    modelo: str
+    chave_nfe: ChaveNFeStr
+    numero_nfe: str
+    serie_nfe: str
+    data_emissao: datetime
+    valor_total_nfe: Decimal
+    observacoes: Optional[str] = None
+    cnpj_emissor: CNPJStr
+    razao_social_emissor: str
+    cnpj_destinatario: CNPJStr
+    razao_social_destinatario: str
+    itens: list[NFeItemSchema]
+
+    required_fields = (
+        "tipo_documento",
+        "modelo",
+        "chave_nfe",
+        "numero_nfe",
+        "serie_nfe",
+        "data_emissao",
+        "valor_total_nfe",
+        "cnpj_emissor",
+        "cnpj_destinatario",
+        "itens",
+        "razao_social_emissor",
+        "razao_social_destinatario",
+    )
+
+    @classmethod
+    def from_extracted_data(cls, data: dict) -> "NFeSchema":
+        cls.validate_required_fields(data)
+
+        return cls(
+            tipo_documento=cls.parse_str(data.get("tipo_documento")),
+            modelo=cls.parse_str(data.get("modelo")),
+            chave_nfe=cls.parse_str(data.get("chave_nfe")),
+            numero_nfe=cls.parse_str(data.get("numero_nfe")),
+            serie_nfe=cls.parse_str(data.get("serie_nfe")),
+            data_emissao=cls.parse_datetime(data.get("data_emissao")),
+            valor_total_nfe=cls.parse_decimal(data.get("valor_total_nfe")),
+            observacoes=cls.parse_str(data.get("observacoes")),
+            cnpj_emissor=cls.parse_str(data.get("cnpj_emissor")),
+            cnpj_destinatario=cls.parse_str(data.get("cnpj_destinatario")),
+            razao_social_emissor=cls.parse_str(data.get("razao_social_emissor")),
+            razao_social_destinatario=cls.parse_str(
+                data.get("razao_social_destinatario")
+            ),
+            itens=[
+                NFeItemSchema.from_extracted_data(item)
+                for item in data.get("itens", [])
+            ],
+        )

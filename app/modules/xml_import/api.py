@@ -1,7 +1,14 @@
 import json
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
-from fastapi.responses import JSONResponse
+from fastapi import APIRouter, Depends, File, Form, UploadFile
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.integrations.x3 import X3HttpClient
+from app.modules.xml_import.exceptions.exceptions import XMLInvalidException
+from app.modules.xml_import.schemas.response_schema import ResponseSchema
+from app.modules.xml_import.service import XMLImportService
+from app.shared.deps.db import get_session
+from app.shared.deps.http_client import get_x3_client
 
 router = APIRouter(prefix="/api/v1/xml", tags=["XML API"])
 
@@ -38,43 +45,34 @@ async def list_xmls():
     ]
 
 
-@router.post("/import")
+@router.post("/import", response_model=ResponseSchema)
 async def import_xml(
     file: UploadFile = File(...),
     metadata: str | None = Form(None),
+    session: AsyncSession = Depends(get_session),
+    x3_client: X3HttpClient = Depends(get_x3_client),
 ):
     if not file.filename.lower().endswith(".xml"):
-        raise HTTPException(status_code=400, detail="Arquivo precisa ser XML")
+        raise XMLInvalidException("Arquivo não é XML")
+    xml_import_service = XMLImportService(session, x3_client)
 
     xml_bytes = await file.read()
 
-    parsed_metadata = None
-    if metadata:
-        try:
-            parsed_metadata = json.loads(metadata)
-        except json.JSONDecodeError:
-            raise HTTPException(status_code=400, detail="Metadata invalido")
+    schema = xml_import_service.read_xml(xml_bytes)
+    success = False
+    try:
+        await xml_import_service.create_xml_import(schema)
 
-    # Aqui entra sua regra real:
-    # 1. parse do xml
-    # 2. procurar pedido
-    # 3. criar/associar pedido
-    # 4. enfileirar recepcao e faturamento
-
-    return JSONResponse(
-        status_code=400,
-        content={
-            "success": False,
-            "message": f"Erro ao processar XML {file.filename}",
-            "warning": False,
-        },
-    )
-
+        await session.commit()
+        success = True
+    except Exception as e:
+        await session.rollback()
+        raise XMLInvalidException(str(e))
     return {
-        "success": False,
+        "success": success,
         "message": f"XML {file.filename}",
         "filename": file.filename,
         "size": len(xml_bytes),
-        "metadata": parsed_metadata,
+        "metadata": json.loads(metadata) if metadata else metadata,
         "warning": False,
     }
