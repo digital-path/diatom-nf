@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import DateTime, ForeignKey, Integer, Text, func
+from sqlalchemy import DateTime, Integer, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.enums.fiscal_status import FiscalDocumentStatus
@@ -12,7 +12,8 @@ if TYPE_CHECKING:
     from app.modules.xml_import.model import XMLImportModel
 
 
-class DocumentCounterModel(Base):
+@Base.mapped_as_dataclass
+class DocumentCounterModel:
     __tablename__ = "document_counter"
 
     year: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -23,17 +24,11 @@ class DocumentCounterModel(Base):
         return f"<DocumentCounterModel year={self.year} last_number={self.last_number}>"
 
 
-class DocumentTrackingModel(Base):
+@Base.mapped_as_dataclass
+class DocumentTrackingModel:
     __tablename__ = "document_tracking"
 
-    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
-
-    xml_import_id: Mapped[int] = mapped_column(
-        ForeignKey("xml_import.id"),
-        nullable=False,
-        unique=True,  # importante para 1:1
-        index=True,
-    )
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True, init=False)
 
     tracking_code: Mapped[str] = mapped_column(
         unique=True,
@@ -48,38 +43,26 @@ class DocumentTrackingModel(Base):
         default=FiscalDocumentStatus.RECEIVED,
     )
 
-    current_step: Mapped[str | None] = mapped_column(
-        nullable=True,
-        comment="Etapa atual",
-    )
-
-    purchase_order_id: Mapped[int | None] = mapped_column(nullable=True)
-    purchase_order_number: Mapped[str | None] = mapped_column(nullable=True)
-
-    reception_id: Mapped[int | None] = mapped_column(nullable=True)
-    billing_id: Mapped[int | None] = mapped_column(nullable=True)
-
-    retry_count: Mapped[int] = mapped_column(default=0, nullable=False)
-
-    error_message: Mapped[str | None] = mapped_column(
-        Text,
-        nullable=True,
-        comment="Último erro ocorrido",
-    )
-
     created_at: Mapped[str] = mapped_column(
         DateTime,
         nullable=False,
         server_default=func.now(),
+        init=False,
     )
     updated_at: Mapped[str] = mapped_column(
         DateTime,
         nullable=False,
         server_default=func.now(),
         onupdate=func.now(),
+        init=False,
     )
 
-    xml_import: Mapped["XMLImportModel"] = relationship(
+    xml_import: Mapped[XMLImportModel] = relationship(
+        "XMLImportModel",
         back_populates="tracking",
-        lazy="selectin",
+        uselist=False,
+        init=False,
     )
+
+    def __repr__(self):
+        return f"<DocumentTrackingModel tracking_code={self.tracking_code} status={self.status}>"

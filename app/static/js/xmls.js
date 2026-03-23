@@ -38,7 +38,7 @@ async function fetchXmls() {
 
     const data = await response.json();
 
-    xmlsData = data.map(xml => ({
+    xmlsData = data.data.map(xml => ({
       id: xml.id,
       numero: xml.numero,
       serie: xml.serie,

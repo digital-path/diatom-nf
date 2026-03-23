@@ -17,6 +17,7 @@ class XMLImportRepository(BaseRepository[XMLImportModel]):
             valor_total_nfe=xml_import.valor_total_nfe,
             razao_social_destinatario=xml_import.razao_social_destinatario,
             cnpj_destinatario=xml_import.cnpj_destinatario,
+            tracking_id=xml_import.tracking_id,
         )
         self.session.add(model)
         await self.session.flush()

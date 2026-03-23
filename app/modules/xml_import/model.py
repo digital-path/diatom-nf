@@ -3,7 +3,7 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
-from sqlalchemy import DateTime, Numeric, func
+from sqlalchemy import DateTime, ForeignKey, Numeric, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.enums.xml_import_status import XMLStatus
@@ -13,10 +13,17 @@ if TYPE_CHECKING:
     from app.shared.models.tracking import DocumentTrackingModel
 
 
-class XMLImportModel(Base):
+@Base.mapped_as_dataclass
+class XMLImportModel:
     __tablename__ = "xml_import"
 
-    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True, init=False)
+
+    tracking_id: Mapped[int] = mapped_column(
+        ForeignKey("document_tracking.id", ondelete="CASCADE"), nullable=False
+    )
+    tracking: Mapped[DocumentTrackingModel] = relationship("DocumentTrackingModel")
+
     chave_nfe: Mapped[str] = mapped_column(
         unique=True, nullable=False, index=True, comment="Chave da NFe"
     )
@@ -46,12 +53,13 @@ class XMLImportModel(Base):
         nullable=False,
         server_default=func.now(),
         comment="Data de criação",
+        init=False
     )
 
     tracking: Mapped["DocumentTrackingModel | None"] = relationship(
         back_populates="xml_import",
-        cascade="all, delete-orphan",
         uselist=False,
+        init=False
     )
 
     def __repr__(self):
