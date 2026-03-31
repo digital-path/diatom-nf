@@ -4,6 +4,7 @@
 
 let selectedFiles = [];
 let fileIdCounter = 0;
+let uploadErrors = [];
 
 // ==========================================
 // ELEMENTOS DOM
@@ -298,6 +299,9 @@ async function submitFiles() {
     return;
   }
 
+  // Reset errors array
+  uploadErrors = [];
+
   fileListSection.classList.remove('visible');
   processingSection.classList.remove('hidden');
   resultsSection.classList.add('hidden');
@@ -383,9 +387,17 @@ async function submitFiles() {
     } else {
       errorCount++;
       file.uploadStatus = 'error';
+      file.uploadMessage = result.message || 'Erro no envio';
       item.className = 'processing-item error';
       item.querySelector('.processing-item-icon').innerHTML = '<i class="fas fa-times"></i>';
-      item.querySelector('.processing-item-status').textContent = result.message || 'Erro no envio';
+      item.querySelector('.processing-item-status').textContent = file.uploadMessage;
+
+      // Store error details
+      uploadErrors.push({
+        filename: file.name,
+        message: file.uploadMessage,
+        details: result.data ? JSON.stringify(result.data, null, 2) : null
+      });
     }
 
     const processedPercent = totalBytes > 0 ? Math.round((uploadedBytesSoFar / totalBytes) * 100) : 0;
@@ -486,6 +498,9 @@ function showResults(success, error, warning, total) {
     subtitle.textContent = `${success} de ${total} arquivos enviados`;
   }
 
+  // Show error details section if there are errors
+  renderErrorDetails();
+
   setTimeout(() => {
     processingSection.classList.add('hidden');
     resultsSection.classList.remove('hidden');
@@ -494,10 +509,83 @@ function showResults(success, error, warning, total) {
 
 function resetToUpload() {
   selectedFiles = [];
+  uploadErrors = [];
   processingSection.classList.add('hidden');
   resultsSection.classList.add('hidden');
   fileListSection.classList.remove('visible');
   updateUI();
+}
+
+// ==========================================
+// ERROR DETAILS
+// ==========================================
+
+function renderErrorDetails() {
+  const errorSection = document.getElementById('errorDetailsSection');
+  const errorList = document.getElementById('errorDetailsList');
+  const toggleBtn = document.getElementById('btnToggleErrors');
+
+  if (uploadErrors.length === 0) {
+    errorSection.classList.add('hidden');
+    return;
+  }
+
+  errorSection.classList.remove('hidden');
+
+  // Render error items
+  errorList.innerHTML = uploadErrors.map((err, index) => `
+    <div class="error-item">
+      <div class="error-item-icon">
+        <i class="fas fa-times"></i>
+      </div>
+      <div class="error-item-content">
+        <div class="error-item-filename">${escapeHtml(err.filename)}</div>
+        <div class="error-item-message">${escapeHtml(err.message)}</div>
+        ${err.details ? `
+          <div class="error-item-details">${escapeHtml(err.details)}</div>
+          <button class="btn btn-outline btn-copy" onclick="copyErrorDetails(${index})">
+            <i class="fas fa-copy"></i> Copiar detalhes
+          </button>
+        ` : ''}
+      </div>
+    </div>
+  `).join('');
+
+  // Auto expand if there are errors
+  errorList.classList.add('expanded');
+  toggleBtn.innerHTML = '<i class="fas fa-chevron-up"></i><span>Recolher</span>';
+
+  // Setup toggle button
+  toggleBtn.onclick = function () {
+    const isExpanded = errorList.classList.contains('expanded');
+    if (isExpanded) {
+      errorList.classList.remove('expanded');
+      toggleBtn.innerHTML = '<i class="fas fa-chevron-down"></i><span>Expandir</span>';
+    } else {
+      errorList.classList.add('expanded');
+      toggleBtn.innerHTML = '<i class="fas fa-chevron-up"></i><span>Recolher</span>';
+    }
+  };
+}
+
+function escapeHtml(text) {
+  if (!text) return '';
+  const div = document.createElement('div');
+  div.textContent = text;
+  return div.innerHTML;
+}
+
+function copyErrorDetails(index) {
+  const error = uploadErrors[index];
+  if (!error) return;
+
+  const textToCopy = `Arquivo: ${error.filename}\nErro: ${error.message}${error.details ? '\nDetalhes: ' + error.details : ''}`;
+
+  navigator.clipboard.writeText(textToCopy).then(() => {
+    showToast('success', 'Copiado', 'Detalhes do erro copiados para a area de transferencia');
+  }).catch(() => {
+    showToast('error', 'Erro', 'Nao foi possivel copiar');
+  });
 }
 
 // ==========================================

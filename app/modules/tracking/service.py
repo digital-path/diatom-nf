@@ -1,10 +1,9 @@
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.core.integrations.x3 import X3HttpClient
 from app.modules.tracking.repository import TrackingRepository
 from app.shared.models.tracking import DocumentTrackingModel
 from app.shared.services.base import BaseService
-
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.shared.services.document_counter_service import DocumentCounterService
 
 
@@ -15,8 +14,8 @@ def tracking_to_dict(tracking: DocumentTrackingModel):
         "status": tracking.xml_import.status.lower(),
         "serie": tracking.xml_import.serie_nfe,
         "chave": tracking.xml_import.chave_nfe,
-        "pedido_erp": None,
-        "pedido_encontrado": False,
+        "pedido_erp": tracking.xml_import.codigo_pedido if tracking.xml_import.codigo_pedido else None,
+        "pedido_encontrado": True if tracking.xml_import.codigo_pedido else False,
         "fornecedor": tracking.xml_import.razao_social_emissor,
         "cnpj": tracking.xml_import.cnpj_emissor,
         "valor_total": tracking.xml_import.valor_total_nfe,
@@ -38,3 +37,6 @@ class TrackingService(BaseService):
         if models:
             return [tracking_to_dict(tracking) for tracking in models]
         return []
+
+    async def get_by_id(self, id: int) -> DocumentTrackingModel | None:
+        return await self.repo.get_by_id(id)

@@ -341,7 +341,7 @@ function openXmlDetails(id) {
   sessionStorage.setItem('selectedXml', JSON.stringify(xml));
   
   // Navegar para a página de detalhes
-  window.location.href = `validacao.html?id=${id}`;
+  window.location.href = `validacao?id=${id}`;
 }
 
 // ==========================================

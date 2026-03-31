@@ -1,7 +1,8 @@
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.integrations.x3 import X3HttpClient
-from app.shared.repositories.document_repository import DocumentCounterRepository
+from app.shared.repositories.document_repository import \
+    DocumentCounterRepository
 
 
 class DocumentCounterService:
@@ -9,6 +10,6 @@ class DocumentCounterService:
         self.session = session
         self.client = client
         self.repo = DocumentCounterRepository(session)
-    
+
     async def generate_quotation_code(self):
         return await self.repo.generate_quotation_code()

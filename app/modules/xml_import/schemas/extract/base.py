@@ -1,8 +1,10 @@
 from datetime import datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, ClassVar
 
 from pydantic import BaseModel, ConfigDict
+
+from app.modules.xml_import.exceptions.exceptions import XMLInvalidException
 
 
 class BaseSchema(BaseModel):
@@ -17,12 +19,13 @@ class BaseExtractedSchema(BaseSchema):
     required_fields: ClassVar[tuple[str, ...]] = ()
 
     @classmethod
-    def parse_decimal(cls, value: Any) -> Decimal | None:
-        if value is None or value == "":
+    def parse_decimal(cls, value):
+        if value is None:
             return None
-        if isinstance(value, Decimal):
-            return value
-        return Decimal(str(value))
+
+        decimal_value = Decimal(str(value))
+
+        return decimal_value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
     @classmethod
     def parse_datetime(cls, value: Any) -> datetime | None:
@@ -53,7 +56,7 @@ class BaseExtractedSchema(BaseSchema):
             field for field in cls.required_fields if data.get(field) in (None, "", [])
         ]
         if missing:
-            raise ValueError(
+            raise XMLInvalidException(
                 f"Campos obrigatorios ausentes em {cls.__name__}: {', '.join(missing)}"
             )
 

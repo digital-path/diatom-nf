@@ -1,11 +1,11 @@
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.enums.fiscal_status import FiscalDocumentStatus
+from app.modules.xml_import.model import XMLImportModel
 from app.shared.models.tracking import DocumentTrackingModel
 from app.shared.repositories.repository import BaseRepository
-
-from sqlalchemy.ext.asyncio import AsyncSession
 
 
 class TrackingRepository(BaseRepository):
@@ -26,3 +26,16 @@ class TrackingRepository(BaseRepository):
         )
         result = await self.session.execute(stmt)
         return result.scalars().all()
+
+    async def get_by_id(self, id: int) -> DocumentTrackingModel | None:
+        stmt = (
+            select(DocumentTrackingModel)
+            .where(DocumentTrackingModel.id == id)
+            .options(
+                selectinload(DocumentTrackingModel.xml_import).options(
+                    selectinload(XMLImportModel.items)
+                )
+            )
+        )
+        result = await self.session.execute(stmt)
+        return result.scalars().first()

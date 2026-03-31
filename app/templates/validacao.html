@@ -8,7 +8,121 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="validacao.css">
+  <link rel="stylesheet" href="{{ url_for('static', path='css/validacao.css') }}">
+  <style>
+    /* Loading State */
+    .loading-section {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 300px;
+    }
+    
+    .loading-card {
+      background: var(--color-card);
+      padding: 48px;
+      border-radius: var(--radius);
+      box-shadow: var(--shadow-md);
+      text-align: center;
+    }
+    
+    .loading-spinner {
+      width: 48px;
+      height: 48px;
+      border: 4px solid var(--color-border);
+      border-top-color: var(--color-primary);
+      border-radius: 50%;
+      margin: 0 auto 16px;
+      animation: spin 1s linear infinite;
+    }
+    
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+    
+    .loading-card p {
+      color: var(--color-text-secondary);
+      font-size: 0.95rem;
+    }
+    
+    /* Error State */
+    .error-section {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 300px;
+    }
+    
+    .error-card {
+      background: var(--color-card);
+      padding: 48px;
+      border-radius: var(--radius);
+      box-shadow: var(--shadow-md);
+      text-align: center;
+      max-width: 480px;
+    }
+    
+    .error-icon {
+      width: 64px;
+      height: 64px;
+      border-radius: 50%;
+      background: var(--color-error-bg);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin: 0 auto 16px;
+    }
+    
+    .error-icon i {
+      font-size: 1.75rem;
+      color: var(--color-error);
+    }
+    
+    .error-card h3 {
+      font-size: 1.25rem;
+      font-weight: 600;
+      margin-bottom: 8px;
+      color: var(--color-text);
+    }
+    
+    .error-card p {
+      color: var(--color-text-secondary);
+      margin-bottom: 24px;
+    }
+    
+    .retry-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 12px 24px;
+      background: var(--color-primary);
+      color: white;
+      border: none;
+      border-radius: var(--radius-sm);
+      font-size: 0.95rem;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.2s;
+    }
+    
+    .retry-btn:hover {
+      background: var(--color-primary-light);
+    }
+    
+    /* Content sections - hidden initially */
+    .content-section {
+      display: none;
+    }
+    
+    .content-section.visible {
+      display: block;
+    }
+    
+    /* Info cards grid visible */
+    .info-cards.visible {
+      display: grid;
+    }
+  </style>
 </head>
 <body>
   <div class="container">
@@ -25,40 +139,35 @@
       </div>
     </header>
 
-    <!-- Seletor de Cenários -->
-    <section class="scenario-selector">
-      <h3><i class="fas fa-flask"></i> Simular Cenário</h3>
-      <div class="scenario-buttons">
-        <button class="scenario-btn active" data-scenario="1">
-          <i class="fas fa-check-circle"></i>
-          Tudo Certo
-        </button>
-        <button class="scenario-btn" data-scenario="2">
-          <i class="fas fa-box-open"></i>
-          Produtos Faltando
-        </button>
-        <button class="scenario-btn" data-scenario="3">
-          <i class="fas fa-hashtag"></i>
-          Quantidade Diferente
-        </button>
-        <button class="scenario-btn" data-scenario="4">
-          <i class="fas fa-dollar-sign"></i>
-          Valores Diferentes
-        </button>
-        <button class="scenario-btn" data-scenario="5">
-          <i class="fas fa-search"></i>
-          Pedido Não Encontrado
+    <!-- Loading State -->
+    <section class="loading-section" id="loadingSection">
+      <div class="loading-card">
+        <div class="loading-spinner"></div>
+        <p>Carregando dados de validacao...</p>
+      </div>
+    </section>
+
+    <!-- Error State -->
+    <section class="error-section hidden" id="errorSection">
+      <div class="error-card">
+        <div class="error-icon">
+          <i class="fas fa-exclamation-triangle"></i>
+        </div>
+        <h3>Erro ao Carregar Dados</h3>
+        <p id="errorMessage">Ocorreu um erro ao carregar os dados de validacao.</p>
+        <button class="retry-btn" onclick="retryLoad()">
+          <i class="fas fa-redo"></i> Tentar Novamente
         </button>
       </div>
     </section>
 
     <!-- Status da Validação -->
-    <section class="status-section" id="statusSection">
+    <section class="status-section content-section" id="statusSection">
       <!-- Preenchido via JavaScript -->
     </section>
 
     <!-- Cards de Informações -->
-    <section class="info-cards">
+    <section class="info-cards content-section" id="infoCardsSection">
       <div class="card xml-card">
         <div class="card-header">
           <i class="fas fa-file-code"></i>
@@ -81,7 +190,7 @@
     </section>
 
     <!-- Tabela Comparativa -->
-    <section class="comparison-section" id="comparisonSection">
+    <section class="comparison-section content-section" id="comparisonSection">
       <div class="card comparison-card">
         <div class="card-header">
           <i class="fas fa-balance-scale"></i>
@@ -112,7 +221,7 @@
     </section>
 
     <!-- Resumo de Valores -->
-    <section class="totals-section" id="totalsSection">
+    <section class="totals-section content-section" id="totalsSection">
       <div class="totals-grid">
         <div class="total-card xml-total">
           <div class="total-label">Total XML</div>
@@ -130,12 +239,12 @@
     </section>
 
     <!-- Ação do Sistema -->
-    <section class="action-section" id="actionSection">
+    <section class="action-section content-section" id="actionSection">
       <!-- Preenchido via JavaScript -->
     </section>
 
     <!-- Botões de Ação do Usuário -->
-    <section class="user-actions-section" id="userActionsSection">
+    <section class="user-actions-section content-section" id="userActionsSection">
       <div class="user-actions-card">
         <div class="user-actions-header">
           <i class="fas fa-hand-pointer"></i>
@@ -197,7 +306,7 @@
     <div class="toast-container" id="toastContainer"></div>
   </div>
 
-  <script src="validacao.js"></script>
+  <script src="{{ url_for('static', path='js/validacao.js') }}"></script>
 </body>
 </html>
 

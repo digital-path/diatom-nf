@@ -5,17 +5,14 @@ from typing import Optional
 from pydantic import StringConstraints
 from typing_extensions import Annotated
 
-from app.modules.xml_import.schemas.extract.base import (
-    BaseExtractedSchema,
-    BaseItemSchema,
-)
+from app.modules.xml_import.schemas.extract.base import (BaseExtractedSchema,
+                                                         BaseItemSchema)
 
 CNPJStr = Annotated[str, StringConstraints(min_length=14, max_length=14)]
 ChaveNFeStr = Annotated[str, StringConstraints(min_length=44, max_length=44)]
 
 
 class NFeItemSchema(BaseItemSchema):
-    linha: int
     codigo: str
     ean: Optional[str] = None
     descricao: str
@@ -23,12 +20,11 @@ class NFeItemSchema(BaseItemSchema):
     cest: Optional[str] = None
     cfop: Optional[str] = None
     unidade: Optional[str] = None
-    quantidade: Decimal
+    quantidade: float
     valor_unitario: Decimal
     valor_total: Decimal
 
     required_fields = (
-        "linha",
         "codigo",
         "descricao",
         "quantidade",
@@ -41,7 +37,6 @@ class NFeItemSchema(BaseItemSchema):
         cls.validate_required_fields(data)
 
         return cls(
-            linha=cls.parse_int(data.get("linha")),
             codigo=cls.parse_str(data.get("codigo")),
             ean=cls.parse_str(data.get("ean")),
             descricao=cls.parse_str(data.get("descricao")),

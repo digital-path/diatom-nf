@@ -3,11 +3,20 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
-from sqlalchemy import DateTime, ForeignKey, Numeric, func
+from sqlalchemy import (
+    DateTime,
+    ForeignKey,
+    Integer,
+    Numeric,
+    String,
+    UniqueConstraint,
+    func,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.enums.xml_import_status import XMLStatus
 from app.db.base import Base
+from app.modules.xml_import.schemas.nfe_55_schema import NFeItemSchema
 
 if TYPE_CHECKING:
     from app.shared.models.tracking import DocumentTrackingModel
@@ -39,10 +48,17 @@ class XMLImportModel:
     razao_social_destinatario: Mapped[str] = mapped_column(
         nullable=False, comment="Nome do destinatário"
     )
+    codigo_fornecedor: Mapped[str] = mapped_column(
+        nullable=False, comment="Código do fornecedor no X3(BPSNUM)"
+    )
 
     cnpj_destinatario: Mapped[str] = mapped_column(
         nullable=False, comment="CNPJ do destinatário"
     )
+    codigo_pedido: Mapped[str] = mapped_column(
+        nullable=True, comment="Código do pedido relacionado à NFe. POHNUM", init=False
+    )
+    
     status: Mapped[XMLStatus] = mapped_column(
         nullable=False,
         default=XMLStatus.PENDENTE,
@@ -53,14 +69,159 @@ class XMLImportModel:
         nullable=False,
         server_default=func.now(),
         comment="Data de criação",
-        init=False
+        init=False,
     )
 
     tracking: Mapped["DocumentTrackingModel | None"] = relationship(
-        back_populates="xml_import",
-        uselist=False,
-        init=False
+        back_populates="xml_import", uselist=False, init=False
+    )
+
+    items: Mapped[list[XMLImportItems]] = relationship(
+        back_populates="xml_import", init=False
     )
 
     def __repr__(self):
         return f"<XMLImportModel id={self.id}, chave_nfe={self.chave_nfe}>"
+
+
+@Base.mapped_as_dataclass
+class XMLImportItems:
+    __tablename__ = "xml_import_items"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True, init=False)
+
+    # Itens vem da NFe
+    xml_import_id: Mapped[int] = mapped_column(
+        ForeignKey("xml_import.id", ondelete="CASCADE"), nullable=False
+    )
+
+    product_code: Mapped[str] = mapped_column(
+        String(60),
+        nullable=True,
+        index=True,
+        comment="Código do produto.",
+    )
+    unit: Mapped[str] = mapped_column(
+        String(10),
+        nullable=True,
+        comment="Unidade do produto.",
+    )
+
+    quantity: Mapped[Decimal] = mapped_column(
+        Numeric(15, 4),
+        nullable=True,
+        comment="Quantidade do produto.",
+    )
+    unit_price: Mapped[Decimal] = mapped_column(
+        Numeric(15, 4),
+        nullable=True,
+        comment="Preço unitário.",
+    )
+    total_price: Mapped[Decimal] = mapped_column(
+        Numeric(15, 2), nullable=True, comment="Total do item"
+    )
+
+    codigo_cfop: Mapped[str] = mapped_column(
+        String(10),
+        nullable=True,
+        index=True,
+        comment="Codigo CFOP da NF-e.",
+    )
+
+    product_description: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True,
+        comment="Descrição do produto.",
+    )
+
+    # Itens que precisam ser preenchidos pelo X3
+    codigo_fiscal: Mapped[str] = mapped_column(
+        String(10),
+        nullable=True,
+        index=True,
+        comment="CFOP do item da NF-e. Campo X3: XQCFOP.",
+        init=False,
+    )
+
+    origem_icms: Mapped[str | None] = mapped_column(
+        String(1),
+        nullable=True,
+        comment="Origem da mercadoria para o ICMS. Campo X3: XQORIGEMICMS.",
+        init=False,
+    )
+
+    codigo_tributario_icms: Mapped[str | None] = mapped_column(
+        String(4),
+        nullable=True,
+        comment="CST/CSOSN do ICMS do item. Campo X3: XQCSTICMS.",
+        init=False,
+    )
+
+    codigo_tributario_ipi: Mapped[str | None] = mapped_column(
+        String(4),
+        nullable=True,
+        comment="CST do IPI do item. Campo X3: XQCSTIPI.",
+        init=False,
+    )
+
+    codigo_tributario_pis: Mapped[str | None] = mapped_column(
+        String(4),
+        nullable=True,
+        comment="CST do PIS do item. Campo X3: XQCSTPIS.",
+        init=False,
+    )
+
+    codigo_tributario_cofins: Mapped[str | None] = mapped_column(
+        String(4),
+        nullable=True,
+        comment="CST do COFINS do item. Campo X3: XQCSTCOF.",
+        init=False,
+    )
+
+    linha: Mapped[int | None] = mapped_column(
+        Integer,
+        nullable=True,
+        comment="Número da linha do pedido/nota no X3. Ex.: POPLIN = 1000, 2000, 3000...",
+        init=False,
+    )
+
+    item_referencia: Mapped[int | None] = mapped_column(
+        Integer,
+        nullable=True,
+        comment="Código de referência do item/produto no X3. Relacionado ao ITMREF.",
+        init=False,
+    )
+
+    created_at: Mapped[str] = mapped_column(
+        DateTime,
+        nullable=False,
+        server_default=func.now(),
+        comment="Data de criação",
+        init=False,
+    )
+    xml_import: Mapped[XMLImportModel] = relationship(
+        "XMLImportModel", back_populates="items", init=False
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "xml_import_id",
+            "product_code",
+            name="xml_import_items_xml_import_id_item_number_uindex",
+        ),
+    )
+
+    @classmethod
+    def from_extracted_data(
+        cls, schema: NFeItemSchema, xml_import_id: int
+    ) -> "XMLImportItems":
+        return cls(
+            product_code=schema.codigo,
+            product_description=schema.descricao,
+            unit=schema.unidade,
+            quantity=schema.quantidade,
+            unit_price=schema.valor_unitario,
+            total_price=schema.valor_total,
+            codigo_cfop=schema.cfop,
+            xml_import_id=xml_import_id,
+        )

@@ -1,196 +1,191 @@
 // ==========================================
-// DADOS MOCKADOS PARA OS 5 CENÁRIOS
+// VALIDACAO XML x ERP - PRODUCAO
 // ==========================================
 
-const mockData = {
-  // Cenário 1: Tudo Certo
-  scenario1: {
-    xml: {
-      numero: 'NF-2024-001234',
-      serie: '1',
-      dataEmissao: '15/03/2024',
-      fornecedor: 'Distribuidora ABC Ltda',
-      cnpj: '12.345.678/0001-90',
-      pedidoRef: 'PED-2024-5678',
-      itens: [
-        { codigo: 'LAMP001', descricao: 'Lâmpada LED 12W', quantidade: 5, valorUnitario: 15.90 },
-        { codigo: 'CAN002', descricao: 'Caneta Esferográfica Azul', quantidade: 4, valorUnitario: 2.50 },
-        { codigo: 'DES003', descricao: 'Desodorante Spray 150ml', quantidade: 10, valorUnitario: 12.00 }
-      ]
-    },
-    erp: {
-      numero: 'PED-2024-5678',
-      dataCriacao: '10/03/2024',
-      status: 'Aguardando Faturamento',
-      cliente: 'Empresa XYZ S.A.',
-      vendedor: 'João Silva',
-      itens: [
-        { codigo: 'LAMP001', descricao: 'Lâmpada LED 12W', quantidade: 5, valorUnitario: 15.90 },
-        { codigo: 'CAN002', descricao: 'Caneta Esferográfica Azul', quantidade: 4, valorUnitario: 2.50 },
-        { codigo: 'DES003', descricao: 'Desodorante Spray 150ml', quantidade: 10, valorUnitario: 12.00 }
-      ]
-    },
-    found: true
-  },
+// Estado da aplicacao
+let currentValidationData = null;
+let currentAction = null;
+let currentXmlId = null;
 
-  // Cenário 2: Faltam Produtos
-  scenario2: {
-    xml: {
-      numero: 'NF-2024-001235',
-      serie: '1',
-      dataEmissao: '15/03/2024',
-      fornecedor: 'Distribuidora ABC Ltda',
-      cnpj: '12.345.678/0001-90',
-      pedidoRef: 'PED-2024-5679',
-      itens: [
-        { codigo: 'LAMP001', descricao: 'Lâmpada LED 12W', quantidade: 5, valorUnitario: 15.90 },
-        { codigo: 'CAN002', descricao: 'Caneta Esferográfica Azul', quantidade: 4, valorUnitario: 2.50 }
-      ]
-    },
-    erp: {
-      numero: 'PED-2024-5679',
-      dataCriacao: '10/03/2024',
-      status: 'Aguardando Faturamento',
-      cliente: 'Empresa XYZ S.A.',
-      vendedor: 'João Silva',
-      itens: [
-        { codigo: 'LAMP001', descricao: 'Lâmpada LED 12W', quantidade: 5, valorUnitario: 15.90 },
-        { codigo: 'CAN002', descricao: 'Caneta Esferográfica Azul', quantidade: 4, valorUnitario: 2.50 },
-        { codigo: 'DES003', descricao: 'Desodorante Spray 150ml', quantidade: 10, valorUnitario: 12.00 }
-      ]
-    },
-    found: true
-  },
+// ==========================================
+// FUNCOES AUXILIARES
+// ==========================================
 
-  // Cenário 3: Quantidade Diferente
-  scenario3: {
-    xml: {
-      numero: 'NF-2024-001236',
-      serie: '1',
-      dataEmissao: '15/03/2024',
-      fornecedor: 'Distribuidora ABC Ltda',
-      cnpj: '12.345.678/0001-90',
-      pedidoRef: 'PED-2024-5680',
-      itens: [
-        { codigo: 'LAMP001', descricao: 'Lâmpada LED 12W', quantidade: 4, valorUnitario: 15.90 },
-        { codigo: 'CAN002', descricao: 'Caneta Esferográfica Azul', quantidade: 4, valorUnitario: 2.50 },
-        { codigo: 'DES003', descricao: 'Desodorante Spray 150ml', quantidade: 10, valorUnitario: 12.00 }
-      ]
-    },
-    erp: {
-      numero: 'PED-2024-5680',
-      dataCriacao: '10/03/2024',
-      status: 'Aguardando Faturamento',
-      cliente: 'Empresa XYZ S.A.',
-      vendedor: 'João Silva',
-      itens: [
-        { codigo: 'LAMP001', descricao: 'Lâmpada LED 12W', quantidade: 5, valorUnitario: 15.90 },
-        { codigo: 'CAN002', descricao: 'Caneta Esferográfica Azul', quantidade: 4, valorUnitario: 2.50 },
-        { codigo: 'DES003', descricao: 'Desodorante Spray 150ml', quantidade: 10, valorUnitario: 12.00 }
-      ]
-    },
-    found: true
-  },
-
-  // Cenário 4: Valores Diferentes
-  scenario4: {
-    xml: {
-      numero: 'NF-2024-001237',
-      serie: '1',
-      dataEmissao: '15/03/2024',
-      fornecedor: 'Distribuidora ABC Ltda',
-      cnpj: '12.345.678/0001-90',
-      pedidoRef: 'PED-2024-5681',
-      itens: [
-        { codigo: 'LAMP001', descricao: 'Lâmpada LED 12W', quantidade: 5, valorUnitario: 18.90 },
-        { codigo: 'CAN002', descricao: 'Caneta Esferográfica Azul', quantidade: 4, valorUnitario: 3.00 },
-        { codigo: 'DES003', descricao: 'Desodorante Spray 150ml', quantidade: 10, valorUnitario: 12.00 }
-      ]
-    },
-    erp: {
-      numero: 'PED-2024-5681',
-      dataCriacao: '10/03/2024',
-      status: 'Aguardando Faturamento',
-      cliente: 'Empresa XYZ S.A.',
-      vendedor: 'João Silva',
-      itens: [
-        { codigo: 'LAMP001', descricao: 'Lâmpada LED 12W', quantidade: 5, valorUnitario: 15.90 },
-        { codigo: 'CAN002', descricao: 'Caneta Esferográfica Azul', quantidade: 4, valorUnitario: 2.50 },
-        { codigo: 'DES003', descricao: 'Desodorante Spray 150ml', quantidade: 10, valorUnitario: 12.00 }
-      ]
-    },
-    found: true
-  },
-
-  // Cenário 5: Pedido Não Encontrado
-  scenario5: {
-    xml: {
-      numero: 'NF-2024-001238',
-      serie: '1',
-      dataEmissao: '15/03/2024',
-      fornecedor: 'Distribuidora ABC Ltda',
-      cnpj: '12.345.678/0001-90',
-      pedidoRef: 'PED-2024-9999',
-      itens: [
-        { codigo: 'LAMP001', descricao: 'Lâmpada LED 12W', quantidade: 5, valorUnitario: 15.90 },
-        { codigo: 'CAN002', descricao: 'Caneta Esferográfica Azul', quantidade: 4, valorUnitario: 2.50 },
-        { codigo: 'DES003', descricao: 'Desodorante Spray 150ml', quantidade: 10, valorUnitario: 12.00 }
-      ]
-    },
-    erp: null,
-    found: false
+/**
+ * Extrai o xml_id da URL
+ * Suporta formatos: /validacao/123 ou /validacao?xml_id=123
+ */
+function getXmlIdFromUrl() {
+  // Tentar pegar da URL path: /validacao/123
+  const pathMatch = window.location.pathname.match(/\/validacao\/(\d+)/);
+  if (pathMatch) {
+    return pathMatch[1];
   }
-};
-
-// ==========================================
-// FUNÇÕES AUXILIARES
-// ==========================================
+  
+  // Tentar pegar da query string: ?xml_id=123
+  const urlParams = new URLSearchParams(window.location.search);
+  const xmlId = urlParams.get('xml_id') || urlParams.get('id');
+  if (xmlId) {
+    return xmlId;
+  }
+  
+  return null;
+}
 
 function formatCurrency(value) {
   return value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 }
 
 function calculateTotal(items) {
+  if (!items || !Array.isArray(items)) return 0;
   return items.reduce((acc, item) => acc + (item.quantidade * item.valorUnitario), 0);
 }
 
 // ==========================================
-// FUNÇÕES DE RENDERIZAÇÃO
+// ESTADOS DA UI
+// ==========================================
+
+function showLoading() {
+  document.getElementById('loadingSection').classList.remove('hidden');
+  document.getElementById('errorSection').classList.add('hidden');
+  hideAllContentSections();
+}
+
+function showError(message) {
+  document.getElementById('loadingSection').classList.add('hidden');
+  document.getElementById('errorSection').classList.remove('hidden');
+  document.getElementById('errorMessage').textContent = message || 'Ocorreu um erro ao carregar os dados de validacao.';
+  hideAllContentSections();
+}
+
+function showContent() {
+  document.getElementById('loadingSection').classList.add('hidden');
+  document.getElementById('errorSection').classList.add('hidden');
+  
+  // Mostrar secoes de conteudo
+  document.querySelectorAll('.content-section').forEach(section => {
+    section.classList.add('visible');
+  });
+}
+
+function hideAllContentSections() {
+  document.querySelectorAll('.content-section').forEach(section => {
+    section.classList.remove('visible');
+  });
+}
+
+// ==========================================
+// FETCH DE DADOS
+// ==========================================
+
+async function fetchValidationData(xmlId) {
+  // Usar a mesma origem da pagina
+  const url = `/api/v1/xml/validacao/${xmlId}`;
+  
+  const response = await fetch(url, {
+    method: 'GET',
+    headers: {
+      'Accept': 'application/json',
+      'Content-Type': 'application/json'
+    },
+    credentials: 'same-origin'
+  });
+  
+  if (!response.ok) {
+    const errorData = await response.json().catch(() => null);
+    throw new Error(errorData?.message || `Erro ${response.status}: ${response.statusText}`);
+  }
+  
+  return response.json();
+}
+
+async function sendAction(action, payload) {
+  const baseUrl = typeof API_BASE_URL !== 'undefined' && API_BASE_URL ? API_BASE_URL : '';
+  const url = `${baseUrl}/api/validacao/action`;
+  
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Accept': 'application/json',
+      'Content-Type': 'application/json'
+    },
+    credentials: 'same-origin',
+    body: JSON.stringify(payload)
+  });
+  
+  if (!response.ok) {
+    const errorData = await response.json().catch(() => null);
+    throw new Error(errorData?.message || `Erro ${response.status}: ${response.statusText}`);
+  }
+  
+  return response.json();
+}
+
+// ==========================================
+// INICIALIZACAO
+// ==========================================
+
+async function initValidation(xmlId) {
+  if (!xmlId) {
+    showError('ID do XML nao informado.');
+    return;
+  }
+  
+  // Guardar o xml_id atual
+  currentXmlId = xmlId;
+  
+  showLoading();
+  
+  try {
+    const data = await fetchValidationData(xmlId);
+    loadValidationData(data);
+  } catch (error) {
+    console.error('Erro ao carregar dados:', error);
+    showError(error.message);
+  }
+}
+
+function retryLoad() {
+  const xmlId = currentXmlId || getXmlIdFromUrl();
+  initValidation(xmlId);
+}
+
+// ==========================================
+// FUNCOES DE RENDERIZACAO
 // ==========================================
 
 function renderXmlData(xml) {
   const container = document.getElementById('xmlData');
-  const total = calculateTotal(xml.itens);
   
   container.innerHTML = `
     <div class="info-grid">
       <div class="info-item">
-        <span class="info-label">Número NF</span>
-        <span class="info-value highlight">${xml.numero}</span>
+        <span class="info-label">Numero NF</span>
+        <span class="info-value highlight">${xml.numero || 'N/A'}</span>
       </div>
       <div class="info-item">
-        <span class="info-label">Série</span>
-        <span class="info-value">${xml.serie}</span>
+        <span class="info-label">Serie</span>
+        <span class="info-value">${xml.serie || 'N/A'}</span>
       </div>
       <div class="info-item">
-        <span class="info-label">Data Emissão</span>
-        <span class="info-value">${xml.dataEmissao}</span>
+        <span class="info-label">Data Emissao</span>
+        <span class="info-value">${xml.dataEmissao || 'N/A'}</span>
       </div>
       <div class="info-item">
-        <span class="info-label">Pedido Referência</span>
-        <span class="info-value highlight">${xml.pedidoRef}</span>
+        <span class="info-label">Pedido Referencia</span>
+        <span class="info-value highlight">${xml.pedidoRef || 'N/A'}</span>
       </div>
       <div class="info-item full-width">
         <span class="info-label">Fornecedor</span>
-        <span class="info-value">${xml.fornecedor}</span>
+        <span class="info-value">${xml.fornecedor || 'N/A'}</span>
       </div>
       <div class="info-item">
         <span class="info-label">CNPJ</span>
-        <span class="info-value">${xml.cnpj}</span>
+        <span class="info-value">${xml.cnpj || 'N/A'}</span>
       </div>
       <div class="info-item">
         <span class="info-label">Total Itens</span>
-        <span class="info-value">${xml.itens.length} produto(s)</span>
+        <span class="info-value">${xml.itens?.length || 0} produto(s)</span>
       </div>
     </div>
   `;
@@ -200,45 +195,44 @@ function renderErpData(erp, found) {
   const container = document.getElementById('erpData');
   const card = document.getElementById('erpCard');
   
-  if (!found) {
+  if (!found || !erp) {
     card.classList.add('not-found');
     container.innerHTML = `
       <div class="not-found-icon">
         <i class="fas fa-search"></i>
       </div>
-      <p class="not-found-text">Pedido não encontrado no ERP</p>
+      <p class="not-found-text">Pedido nao encontrado no ERP</p>
     `;
     return;
   }
   
   card.classList.remove('not-found');
-  const total = calculateTotal(erp.itens);
   
   container.innerHTML = `
     <div class="info-grid">
       <div class="info-item">
-        <span class="info-label">Número Pedido</span>
-        <span class="info-value highlight">${erp.numero}</span>
+        <span class="info-label">Numero Pedido</span>
+        <span class="info-value highlight">${erp.numero || 'N/A'}</span>
       </div>
       <div class="info-item">
-        <span class="info-label">Data Criação</span>
-        <span class="info-value">${erp.dataCriacao}</span>
+        <span class="info-label">Data Criacao</span>
+        <span class="info-value">${erp.dataCriacao || 'N/A'}</span>
       </div>
       <div class="info-item">
         <span class="info-label">Status</span>
-        <span class="info-value">${erp.status}</span>
+        <span class="info-value">${erp.status || 'N/A'}</span>
       </div>
       <div class="info-item">
         <span class="info-label">Vendedor</span>
-        <span class="info-value">${erp.vendedor}</span>
+        <span class="info-value">${erp.vendedor || 'N/A'}</span>
       </div>
       <div class="info-item full-width">
         <span class="info-label">Cliente</span>
-        <span class="info-value">${erp.cliente}</span>
+        <span class="info-value">${erp.cliente || 'N/A'}</span>
       </div>
       <div class="info-item">
         <span class="info-label">Total Itens</span>
-        <span class="info-value">${erp.itens.length} produto(s)</span>
+        <span class="info-value">${erp.itens?.length || 0} produto(s)</span>
       </div>
     </div>
   `;
@@ -248,8 +242,9 @@ function renderComparison(xml, erp, found) {
   const section = document.getElementById('comparisonSection');
   const body = document.getElementById('comparisonBody');
   
-  if (!found) {
+  if (!found || !erp) {
     section.classList.add('hidden');
+    section.classList.remove('visible');
     return;
   }
   
@@ -257,17 +252,17 @@ function renderComparison(xml, erp, found) {
   
   // Criar mapa de itens do ERP
   const erpMap = {};
-  erp.itens.forEach(item => {
+  (erp.itens || []).forEach(item => {
     erpMap[item.codigo] = item;
   });
   
   // Criar mapa de itens do XML
   const xmlMap = {};
-  xml.itens.forEach(item => {
+  (xml.itens || []).forEach(item => {
     xmlMap[item.codigo] = item;
   });
   
-  // Todos os códigos únicos
+  // Todos os codigos unicos
   const allCodes = [...new Set([...Object.keys(xmlMap), ...Object.keys(erpMap)])];
   
   let html = '';
@@ -280,32 +275,27 @@ function renderComparison(xml, erp, found) {
     let qtyXmlClass = '', qtyErpClass = '', valXmlClass = '', valErpClass = '';
     
     if (!xmlItem && erpItem) {
-      // Produto faltando no XML
       status = '<span class="status-badge missing"><i class="fas fa-times"></i> Ausente</span>';
       rowClass = 'row-missing';
-      observation = 'Produto não consta no XML';
+      observation = 'Produto nao consta no XML';
     } else if (xmlItem && !erpItem) {
-      // Produto extra no XML (não deveria acontecer nos cenários, mas tratamos)
       status = '<span class="status-badge warning"><i class="fas fa-plus"></i> Extra</span>';
       rowClass = 'row-warning';
-      observation = 'Produto não consta no pedido';
+      observation = 'Produto nao consta no pedido';
     } else if (xmlItem.quantidade !== erpItem.quantidade) {
-      // Quantidade diferente
       status = '<span class="status-badge warning"><i class="fas fa-exclamation"></i> Divergente</span>';
       rowClass = 'row-warning';
-      observation = `Diferença de ${Math.abs(xmlItem.quantidade - erpItem.quantidade)} unidade(s)`;
+      observation = `Diferenca de ${Math.abs(xmlItem.quantidade - erpItem.quantidade)} unidade(s)`;
       qtyXmlClass = 'cell-highlight warning';
       qtyErpClass = 'cell-highlight warning';
     } else if (xmlItem.valorUnitario !== erpItem.valorUnitario) {
-      // Valor diferente
       status = '<span class="status-badge error"><i class="fas fa-dollar-sign"></i> Valor</span>';
       rowClass = 'row-error';
       const diff = xmlItem.valorUnitario - erpItem.valorUnitario;
-      observation = `Diferença de ${formatCurrency(Math.abs(diff))}`;
+      observation = `Diferenca de ${formatCurrency(Math.abs(diff))}`;
       valXmlClass = 'cell-highlight error';
       valErpClass = 'cell-highlight error';
     } else {
-      // Tudo OK
       status = '<span class="status-badge ok"><i class="fas fa-check"></i> OK</span>';
       rowClass = 'row-ok';
       observation = '—';
@@ -329,7 +319,6 @@ function renderComparison(xml, erp, found) {
 }
 
 function renderTotals(xml, erp, found) {
-  const section = document.getElementById('totalsSection');
   const totalXmlEl = document.getElementById('totalXml');
   const totalErpEl = document.getElementById('totalErp');
   const totalDiffEl = document.getElementById('totalDiff');
@@ -338,7 +327,7 @@ function renderTotals(xml, erp, found) {
   const totalXml = calculateTotal(xml.itens);
   totalXmlEl.textContent = formatCurrency(totalXml);
   
-  if (!found) {
+  if (!found || !erp) {
     totalErpEl.textContent = '—';
     totalDiffEl.textContent = '—';
     diffCard.className = 'total-card diff-total';
@@ -369,34 +358,39 @@ function renderStatus(validationResult) {
   switch (validationResult.type) {
     case 'success':
       icon = 'fa-check-circle';
-      title = 'Validação Concluída com Sucesso';
-      description = 'Todos os dados do XML conferem com o pedido do ERP. O sistema está pronto para criar a encomenda e faturar.';
+      title = 'Validacao Concluida com Sucesso';
+      description = 'Todos os dados do XML conferem com o pedido do ERP. O sistema esta pronto para criar a encomenda e faturar.';
       bannerClass = 'success';
       break;
     case 'missing_products':
       icon = 'fa-box-open';
       title = 'Produtos Faltando';
-      description = `Foram identificados ${validationResult.count} produto(s) do pedido que não constam no XML entregue.`;
+      description = `Foram identificados ${validationResult.count} produto(s) do pedido que nao constam no XML entregue.`;
       bannerClass = 'error';
       break;
     case 'quantity_diff':
       icon = 'fa-hashtag';
       title = 'Quantidade Divergente';
-      description = `A quantidade de ${validationResult.count} item(ns) está diferente entre o XML e o pedido.`;
+      description = `A quantidade de ${validationResult.count} item(ns) esta diferente entre o XML e o pedido.`;
       bannerClass = 'warning';
       break;
     case 'value_diff':
       icon = 'fa-dollar-sign';
       title = 'Valores Divergentes';
-      description = 'Os valores unitários de alguns produtos estão diferentes entre o XML e o pedido.';
+      description = 'Os valores unitarios de alguns produtos estao diferentes entre o XML e o pedido.';
       bannerClass = 'error';
       break;
     case 'not_found':
       icon = 'fa-search';
-      title = 'Pedido Não Encontrado';
-      description = 'O pedido referenciado no XML não foi localizado no sistema ERP.';
+      title = 'Pedido Nao Encontrado';
+      description = 'O pedido referenciado no XML nao foi localizado no sistema ERP.';
       bannerClass = 'info';
       break;
+    default:
+      icon = 'fa-question-circle';
+      title = 'Status Desconhecido';
+      description = 'Nao foi possivel determinar o status da validacao.';
+      bannerClass = 'info';
   }
   
   container.innerHTML = `
@@ -420,62 +414,66 @@ function renderAction(validationResult) {
   switch (validationResult.type) {
     case 'success':
       steps = [
-        { title: 'Criar Encomenda', description: 'O sistema criará a encomenda com base nos dados validados.' },
-        { title: 'Faturar XML', description: 'A nota fiscal será processada e vinculada ao pedido.' },
-        { title: 'Atualizar Status', description: 'O pedido será marcado como faturado no ERP.' }
+        { title: 'Criar Encomenda', description: 'O sistema criara a encomenda com base nos dados validados.' },
+        { title: 'Faturar XML', description: 'A nota fiscal sera processada e vinculada ao pedido.' },
+        { title: 'Atualizar Status', description: 'O pedido sera marcado como faturado no ERP.' }
       ];
       break;
     case 'missing_products':
       steps = [
-        { title: 'Aguardar Ação Manual', description: 'O sistema aguardará intervenção do usuário.' },
-        { title: 'Verificar Entrega', description: 'Confirme se os produtos faltantes serão entregues posteriormente.' }
+        { title: 'Aguardar Acao Manual', description: 'O sistema aguardara intervencao do usuario.' },
+        { title: 'Verificar Entrega', description: 'Confirme se os produtos faltantes serao entregues posteriormente.' }
       ];
       alertHtml = `
         <div class="action-warning">
           <i class="fas fa-exclamation-triangle"></i>
-          <p><strong>Atenção:</strong> O faturamento não pode ser concluído automaticamente. Verifique com o fornecedor sobre os produtos faltantes antes de prosseguir.</p>
+          <p><strong>Atencao:</strong> O faturamento nao pode ser concluido automaticamente. Verifique com o fornecedor sobre os produtos faltantes antes de prosseguir.</p>
         </div>
       `;
       break;
     case 'quantity_diff':
       steps = [
-        { title: 'Revisar Quantidades', description: 'Verifique se as quantidades entregues estão corretas.' },
-        { title: 'Ajustar Pedido', description: 'Atualize o pedido no ERP se necessário.' },
-        { title: 'Reprocessar', description: 'Execute nova validação após os ajustes.' }
+        { title: 'Revisar Quantidades', description: 'Verifique se as quantidades entregues estao corretas.' },
+        { title: 'Ajustar Pedido', description: 'Atualize o pedido no ERP se necessario.' },
+        { title: 'Reprocessar', description: 'Execute nova validacao apos os ajustes.' }
       ];
       alertHtml = `
         <div class="action-warning">
           <i class="fas fa-exclamation-triangle"></i>
-          <p><strong>Atenção:</strong> As quantidades divergentes podem indicar entrega parcial ou erro no documento fiscal.</p>
+          <p><strong>Atencao:</strong> As quantidades divergentes podem indicar entrega parcial ou erro no documento fiscal.</p>
         </div>
       `;
       break;
     case 'value_diff':
       steps = [
-        { title: 'Verificar Negociação', description: 'Confirme os valores acordados com o fornecedor.' },
-        { title: 'Atualizar Preços', description: 'Ajuste os valores no pedido do ERP se necessário.' },
-        { title: 'Revalidar', description: 'Execute nova validação após os ajustes.' }
+        { title: 'Verificar Negociacao', description: 'Confirme os valores acordados com o fornecedor.' },
+        { title: 'Atualizar Precos', description: 'Ajuste os valores no pedido do ERP se necessario.' },
+        { title: 'Revalidar', description: 'Execute nova validacao apos os ajustes.' }
       ];
       alertHtml = `
         <div class="action-warning">
           <i class="fas fa-exclamation-triangle"></i>
-          <p><strong>Atenção:</strong> Divergências de valor podem impactar o financeiro. Verifique antes de prosseguir com o faturamento.</p>
+          <p><strong>Atencao:</strong> Divergencias de valor podem impactar o financeiro. Verifique antes de prosseguir com o faturamento.</p>
         </div>
       `;
       break;
     case 'not_found':
       steps = [
-        { title: 'Criar Novo Pedido', description: 'O sistema criará automaticamente um novo pedido no ERP.' },
-        { title: 'Vincular XML', description: 'A nota fiscal será associada ao novo pedido.' },
-        { title: 'Seguir Fluxo Normal', description: 'O processo continuará normalmente após a criação.' }
+        { title: 'Criar Novo Pedido', description: 'O sistema criara automaticamente um novo pedido no ERP.' },
+        { title: 'Vincular XML', description: 'A nota fiscal sera associada ao novo pedido.' },
+        { title: 'Seguir Fluxo Normal', description: 'O processo continuara normalmente apos a criacao.' }
       ];
       alertHtml = `
         <div class="action-info">
           <i class="fas fa-info-circle"></i>
-          <p><strong>Informação:</strong> Um novo pedido será criado automaticamente com os dados do XML. Certifique-se de revisar os dados do novo pedido.</p>
+          <p><strong>Informacao:</strong> Um novo pedido sera criado automaticamente com os dados do XML. Certifique-se de revisar os dados do novo pedido.</p>
         </div>
       `;
       break;
+    default:
+      steps = [
+        { title: 'Aguardar', description: 'Aguarde instrucoes adicionais.' }
+      ];
   }
   
   const stepsHtml = steps.map((step, index) => `
@@ -492,7 +490,7 @@ function renderAction(validationResult) {
     <div class="action-card fade-in">
       <div class="action-header">
         <i class="fas fa-bolt"></i>
-        <h2>Próximas Ações do Sistema</h2>
+        <h2>Proximas Acoes do Sistema</h2>
       </div>
       <div class="action-body">
         <div class="action-steps">
@@ -503,105 +501,6 @@ function renderAction(validationResult) {
     </div>
   `;
 }
-
-// ==========================================
-// LÓGICA DE VALIDAÇÃO
-// ==========================================
-
-function validateData(xml, erp, found) {
-  if (!found) {
-    return { type: 'not_found' };
-  }
-  
-  // Criar mapas
-  const erpMap = {};
-  erp.itens.forEach(item => {
-    erpMap[item.codigo] = item;
-  });
-  
-  const xmlMap = {};
-  xml.itens.forEach(item => {
-    xmlMap[item.codigo] = item;
-  });
-  
-  // Verificar produtos faltando (estão no ERP mas não no XML)
-  const missingProducts = erp.itens.filter(item => !xmlMap[item.codigo]);
-  if (missingProducts.length > 0) {
-    return { type: 'missing_products', count: missingProducts.length };
-  }
-  
-  // Verificar valores diferentes
-  let hasValueDiff = false;
-  for (const item of xml.itens) {
-    const erpItem = erpMap[item.codigo];
-    if (erpItem && item.valorUnitario !== erpItem.valorUnitario) {
-      hasValueDiff = true;
-      break;
-    }
-  }
-  if (hasValueDiff) {
-    return { type: 'value_diff' };
-  }
-  
-  // Verificar quantidades diferentes
-  let quantityDiffCount = 0;
-  for (const item of xml.itens) {
-    const erpItem = erpMap[item.codigo];
-    if (erpItem && item.quantidade !== erpItem.quantidade) {
-      quantityDiffCount++;
-    }
-  }
-  if (quantityDiffCount > 0) {
-    return { type: 'quantity_diff', count: quantityDiffCount };
-  }
-  
-  // Tudo certo
-  return { type: 'success' };
-}
-
-// ==========================================
-// CARREGAMENTO DE CENÁRIO
-// ==========================================
-
-function loadScenario(scenarioNum) {
-  const data = mockData[`scenario${scenarioNum}`];
-  
-  // Renderizar dados do XML
-  renderXmlData(data.xml);
-  
-  // Renderizar dados do ERP
-  renderErpData(data.erp, data.found);
-  
-  // Validar dados
-  const validationResult = validateData(data.xml, data.erp, data.found);
-  
-  // Armazenar para uso nos botões
-  currentValidationData = {
-    xml: data.xml,
-    erp: data.erp,
-    found: data.found,
-    validationResult: validationResult
-  };
-  
-  // Renderizar status
-  renderStatus(validationResult);
-  
-  // Renderizar comparação
-  renderComparison(data.xml, data.erp, data.found);
-  
-  // Renderizar totais
-  renderTotals(data.xml, data.erp, data.found);
-  
-  // Renderizar ações
-  renderAction(validationResult);
-  
-  // Renderizar botões de ação do usuário
-  renderUserActions(validationResult);
-}
-
-// ==========================================
-// BOTÕES DE AÇÃO DO USUÁRIO
-// ==========================================
 
 function renderUserActions(validationResult) {
   const container = document.getElementById('userActionsButtons');
@@ -688,22 +587,116 @@ function renderUserActions(validationResult) {
         </button>
       `;
       break;
+    
+    default:
+      buttonsHtml = `
+        <button class="action-btn reject" data-action="reject" data-requires-observation="true">
+          <i class="fas fa-times-circle"></i>
+          Rejeitar
+        </button>
+      `;
   }
   
   container.innerHTML = buttonsHtml;
   
-  // Adicionar event listeners aos botões
+  // Adicionar event listeners aos botoes
   container.querySelectorAll('.action-btn').forEach(btn => {
     btn.addEventListener('click', handleActionClick);
   });
 }
 
 // ==========================================
-// MODAL E TOAST
+// LOGICA DE VALIDACAO
 // ==========================================
 
-let currentAction = null;
-let currentValidationData = null;
+function validateData(xml, erp, found) {
+  if (!found || !erp) {
+    return { type: 'not_found' };
+  }
+  
+  // Criar mapas
+  const erpMap = {};
+  (erp.itens || []).forEach(item => {
+    erpMap[item.codigo] = item;
+  });
+  
+  const xmlMap = {};
+  (xml.itens || []).forEach(item => {
+    xmlMap[item.codigo] = item;
+  });
+  
+  // Verificar produtos faltando (estao no ERP mas nao no XML)
+  const missingProducts = (erp.itens || []).filter(item => !xmlMap[item.codigo]);
+  if (missingProducts.length > 0) {
+    return { type: 'missing_products', count: missingProducts.length };
+  }
+  
+  // Verificar valores diferentes
+  let hasValueDiff = false;
+  for (const item of (xml.itens || [])) {
+    const erpItem = erpMap[item.codigo];
+    if (erpItem && item.valorUnitario !== erpItem.valorUnitario) {
+      hasValueDiff = true;
+      break;
+    }
+  }
+  if (hasValueDiff) {
+    return { type: 'value_diff' };
+  }
+  
+  // Verificar quantidades diferentes
+  let quantityDiffCount = 0;
+  for (const item of (xml.itens || [])) {
+    const erpItem = erpMap[item.codigo];
+    if (erpItem && item.quantidade !== erpItem.quantidade) {
+      quantityDiffCount++;
+    }
+  }
+  if (quantityDiffCount > 0) {
+    return { type: 'quantity_diff', count: quantityDiffCount };
+  }
+  
+  // Tudo certo
+  return { type: 'success' };
+}
+
+// ==========================================
+// CARREGAMENTO DE DADOS
+// ==========================================
+
+function loadValidationData(data) {
+  // Renderizar dados do XML
+  renderXmlData(data.xml);
+  
+  // Renderizar dados do ERP
+  renderErpData(data.erp, data.found);
+  
+  // Validar dados (se o backend nao enviar validationResult)
+  const validationResult = data.validationResult || validateData(data.xml, data.erp, data.found);
+  
+  // Armazenar para uso nos botoes
+  currentValidationData = {
+    xmlId: currentXmlId,
+    xml: data.xml,
+    erp: data.erp,
+    found: data.found,
+    validationResult: validationResult
+  };
+  
+  // Renderizar componentes
+  renderStatus(validationResult);
+  renderComparison(data.xml, data.erp, data.found);
+  renderTotals(data.xml, data.erp, data.found);
+  renderAction(validationResult);
+  renderUserActions(validationResult);
+  
+  // Mostrar conteudo
+  showContent();
+}
+
+// ==========================================
+// MODAL E TOAST
+// ==========================================
 
 function showModal(action) {
   const overlay = document.getElementById('modalOverlay');
@@ -867,7 +860,7 @@ function showToast(type, title, message) {
   
   container.appendChild(toast);
   
-  // Auto-remove após 5 segundos
+  // Auto-remove apos 5 segundos
   setTimeout(() => closeToast(id), 5000);
 }
 
@@ -880,7 +873,7 @@ function closeToast(id) {
 }
 
 // ==========================================
-// HANDLERS DE AÇÃO
+// HANDLERS DE ACAO
 // ==========================================
 
 function handleActionClick(e) {
@@ -900,10 +893,11 @@ function handleActionClick(e) {
   }
 }
 
-function executeAction(action, observation = null) {
+async function executeAction(action, observation = null) {
   // Preparar payload
   const payload = {
     action: action,
+    xmlId: currentValidationData?.xmlId || null,
     timestamp: new Date().toISOString(),
     xml: currentValidationData?.xml || null,
     erp: currentValidationData?.erp || null,
@@ -911,10 +905,7 @@ function executeAction(action, observation = null) {
     observation: observation
   };
   
-  // Simular envio (em produção, seria uma chamada de API)
-  console.log('Acao executada:', payload);
-  
-  // Mostrar toast de sucesso
+  // Mensagens de feedback
   const messages = {
     accept: { title: 'Nota Aceita', msg: 'O faturamento foi iniciado com sucesso.' },
     reject: { title: 'Nota Rejeitada', msg: 'A nota fiscal foi rejeitada.' },
@@ -928,164 +919,51 @@ function executeAction(action, observation = null) {
     search_manual: { title: 'Busca Manual', msg: 'Tarefa de busca criada.' }
   };
   
-  const msg = messages[action] || { title: 'Acao Executada', msg: 'Operacao realizada com sucesso.' };
-  const type = action === 'reject' ? 'error' : action.includes('pending') || action.includes('review') ? 'warning' : 'success';
-  
-  showToast(type, msg.title, msg.msg);
-  
-  // Callback para integração externa (se definido)
-  if (typeof window.onValidationAction === 'function') {
-    window.onValidationAction(payload);
+  try {
+    // Enviar para o backend
+    await sendAction(action, payload);
+    
+    const msg = messages[action] || { title: 'Acao Executada', msg: 'Operacao realizada com sucesso.' };
+    const type = action === 'reject' ? 'error' : action.includes('pending') || action.includes('review') ? 'warning' : 'success';
+    
+    showToast(type, msg.title, msg.msg);
+    
+    // Evento customizado para integracoes
+    window.dispatchEvent(new CustomEvent('validationAction', { detail: payload }));
+    
+    // Callback opcional
+    if (typeof window.onValidationAction === 'function') {
+      window.onValidationAction(payload);
+    }
+    
+  } catch (error) {
+    console.error('Erro ao executar acao:', error);
+    showToast('error', 'Erro', error.message || 'Nao foi possivel executar a acao.');
   }
-  
-  // Evento customizado para integrações
-  window.dispatchEvent(new CustomEvent('validationAction', { detail: payload }));
 }
-
-// ==========================================
-// API PÚBLICA - COMO ENVIAR DADOS PARA O FRONTEND
-// ==========================================
-
-/**
- * API para carregar dados de validação no frontend
- * 
- * @param {Object} data - Objeto com dados do XML e ERP
- * @param {Object} data.xml - Dados extraídos do XML da nota fiscal
- * @param {string} data.xml.numero - Número da nota fiscal
- * @param {string} data.xml.serie - Série da nota
- * @param {string} data.xml.dataEmissao - Data de emissão (DD/MM/YYYY)
- * @param {string} data.xml.fornecedor - Nome do fornecedor
- * @param {string} data.xml.cnpj - CNPJ do fornecedor
- * @param {string} data.xml.pedidoRef - Número do pedido de referência
- * @param {Array} data.xml.itens - Lista de itens da nota
- * @param {string} data.xml.itens[].codigo - Código do produto
- * @param {string} data.xml.itens[].descricao - Descrição do produto
- * @param {number} data.xml.itens[].quantidade - Quantidade
- * @param {number} data.xml.itens[].valorUnitario - Valor unitário
- * 
- * @param {Object|null} data.erp - Dados do pedido no ERP (null se não encontrado)
- * @param {string} data.erp.numero - Número do pedido
- * @param {string} data.erp.dataCriacao - Data de criação
- * @param {string} data.erp.status - Status atual
- * @param {string} data.erp.cliente - Nome do cliente
- * @param {string} data.erp.vendedor - Nome do vendedor
- * @param {Array} data.erp.itens - Lista de itens (mesma estrutura do XML)
- * 
- * @param {boolean} data.found - Se o pedido foi encontrado no ERP
- * 
- * @example
- * // Chamada via JavaScript
- * window.loadValidationData({
- *   xml: {
- *     numero: 'NF-2024-001234',
- *     serie: '1',
- *     dataEmissao: '15/03/2024',
- *     fornecedor: 'Distribuidora ABC Ltda',
- *     cnpj: '12.345.678/0001-90',
- *     pedidoRef: 'PED-2024-5678',
- *     itens: [
- *       { codigo: 'PROD001', descricao: 'Produto Exemplo', quantidade: 10, valorUnitario: 25.50 }
- *     ]
- *   },
- *   erp: {
- *     numero: 'PED-2024-5678',
- *     dataCriacao: '10/03/2024',
- *     status: 'Aguardando Faturamento',
- *     cliente: 'Cliente XYZ',
- *     vendedor: 'Vendedor ABC',
- *     itens: [
- *       { codigo: 'PROD001', descricao: 'Produto Exemplo', quantidade: 10, valorUnitario: 25.50 }
- *     ]
- *   },
- *   found: true
- * });
- */
-window.loadValidationData = function(data) {
-  // Esconder seletor de cenários em produção
-  const scenarioSelector = document.querySelector('.scenario-selector');
-  if (scenarioSelector) {
-    scenarioSelector.style.display = 'none';
-  }
-  
-  // Renderizar dados do XML
-  renderXmlData(data.xml);
-  
-  // Renderizar dados do ERP
-  renderErpData(data.erp, data.found);
-  
-  // Validar dados
-  const validationResult = validateData(data.xml, data.erp, data.found);
-  
-  // Armazenar para uso nos botões
-  currentValidationData = {
-    xml: data.xml,
-    erp: data.erp,
-    found: data.found,
-    validationResult: validationResult
-  };
-  
-  // Renderizar componentes
-  renderStatus(validationResult);
-  renderComparison(data.xml, data.erp, data.found);
-  renderTotals(data.xml, data.erp, data.found);
-  renderAction(validationResult);
-  renderUserActions(validationResult);
-};
-
-/**
- * Define callback para quando uma ação for executada
- * 
- * @param {Function} callback - Função que receberá o payload da ação
- * 
- * @example
- * window.onValidationAction = function(payload) {
- *   console.log('Ação:', payload.action);
- *   console.log('Dados XML:', payload.xml);
- *   console.log('Dados ERP:', payload.erp);
- *   console.log('Observação:', payload.observation);
- *   
- *   // Enviar para seu backend
- *   fetch('/api/validation-action', {
- *     method: 'POST',
- *     headers: { 'Content-Type': 'application/json' },
- *     body: JSON.stringify(payload)
- *   });
- * };
- */
 
 // ==========================================
 // EVENT LISTENERS
 // ==========================================
 
 document.addEventListener('DOMContentLoaded', function() {
-  // Carregar cenário inicial (modo demonstração)
-  loadScenario(1);
+  // Extrair xml_id da URL automaticamente
+  const xmlId = getXmlIdFromUrl();
   
-  // Event listeners para botões de cenário
-  const scenarioButtons = document.querySelectorAll('.scenario-btn');
+  if (xmlId) {
+    initValidation(xmlId);
+  } else {
+    showError('ID do XML nao informado na URL. Use /validacao/123 ou /validacao?xml_id=123');
+  }
   
-  scenarioButtons.forEach(btn => {
-    btn.addEventListener('click', function() {
-      // Remover classe active de todos
-      scenarioButtons.forEach(b => b.classList.remove('active'));
-      
-      // Adicionar classe active ao clicado
-      this.classList.add('active');
-      
-      // Carregar cenário
-      const scenario = this.getAttribute('data-scenario');
-      loadScenario(scenario);
-    });
-  });
-  
-  // Modal de confirmação
+  // Modal de confirmacao
   document.getElementById('modalCancel').addEventListener('click', hideModal);
   document.getElementById('modalConfirm').addEventListener('click', function() {
     hideModal();
     executeAction(currentAction);
   });
   
-  // Modal de observação
+  // Modal de observacao
   document.getElementById('observationCancel').addEventListener('click', hideObservationModal);
   document.getElementById('observationConfirm').addEventListener('click', function() {
     const observation = document.getElementById('observationText').value.trim();
@@ -1107,3 +985,11 @@ document.addEventListener('DOMContentLoaded', function() {
   });
 });
 
+// ==========================================
+// API PUBLICA
+// ==========================================
+
+// Expor funcoes para uso externo
+window.initValidation = initValidation;
+window.loadValidationData = loadValidationData;
+window.retryLoad = retryLoad;
