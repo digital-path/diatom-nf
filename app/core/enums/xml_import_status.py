@@ -1,9 +1,15 @@
-from enum import Enum
+from enum import StrEnum
 
 
-class XMLStatus(str, Enum):
+class XMLStatus(StrEnum):
     PENDENTE = "pendente"
     VALIDADO = "validado"
     DIVERGENTE = "divergente"
     REJEITADO = "rejeitado"
     PROCESSANDO = "processando"
+
+class ERPStatus(StrEnum):
+    DIVERGENCIA_VALOR = "divergencia_valor"
+    DIVERGENCIA_QUANTIDADE = "divergencia_quantidade"
+    SEM_DIVERGENCIA = "sem_divergencia"
+    DIVERGENCIA_MULTIPLA = "divergencia_multipla"

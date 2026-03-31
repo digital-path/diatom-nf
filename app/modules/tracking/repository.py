@@ -3,7 +3,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.enums.fiscal_status import FiscalDocumentStatus
-from app.modules.xml_import.model import XMLImportModel
+from app.modules.xml_import.model import XMLImportItems, XMLImportModel
 from app.shared.models.tracking import DocumentTrackingModel
 from app.shared.repositories.repository import BaseRepository
 
@@ -32,10 +32,12 @@ class TrackingRepository(BaseRepository):
             select(DocumentTrackingModel)
             .where(DocumentTrackingModel.id == id)
             .options(
-                selectinload(DocumentTrackingModel.xml_import).options(
-                    selectinload(XMLImportModel.items)
-                )
+                selectinload(DocumentTrackingModel.xml_import),
+                selectinload(DocumentTrackingModel.xml_import)
+                    .selectinload(XMLImportModel.items)
+                    .selectinload(XMLImportItems.match_result),
             )
         )
+
         result = await self.session.execute(stmt)
-        return result.scalars().first()
+        return result.scalar_one_or_none()

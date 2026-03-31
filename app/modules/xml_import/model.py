@@ -14,7 +14,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.core.enums.xml_import_status import XMLStatus
+from app.core.enums.xml_import_status import ERPStatus, XMLStatus
 from app.db.base import Base
 from app.modules.xml_import.schemas.nfe_55_schema import NFeItemSchema
 
@@ -58,7 +58,7 @@ class XMLImportModel:
     codigo_pedido: Mapped[str] = mapped_column(
         nullable=True, comment="Código do pedido relacionado à NFe. POHNUM", init=False
     )
-    
+
     status: Mapped[XMLStatus] = mapped_column(
         nullable=False,
         default=XMLStatus.PENDENTE,
@@ -134,13 +134,74 @@ class XMLImportItems:
         comment="Descrição do produto.",
     )
 
-    # Itens que precisam ser preenchidos pelo X3
+    created_at: Mapped[str] = mapped_column(
+        DateTime,
+        nullable=False,
+        server_default=func.now(),
+        comment="Data de criação",
+        init=False,
+    )
+    xml_import: Mapped[XMLImportModel] = relationship(
+        "XMLImportModel", back_populates="items", init=False
+    )
+    match_result: Mapped["ItemMatchResult | None"] = relationship(
+        "ItemMatchResult",
+        back_populates="item",
+        uselist=False,
+        init=False,
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "xml_import_id",
+            "product_code",
+            name="xml_import_items_xml_import_id_item_number_uindex",
+        ),
+    )
+
+    @classmethod
+    def from_extracted_data(
+        cls, schema: NFeItemSchema, xml_import_id: int
+    ) -> "XMLImportItems":
+        return cls(
+            product_code=schema.codigo,
+            product_description=schema.descricao,
+            unit=schema.unidade,
+            quantity=schema.quantidade,
+            unit_price=schema.valor_unitario,
+            total_price=schema.valor_total,
+            codigo_cfop=schema.cfop,
+            xml_import_id=xml_import_id,
+        )
+
+
+@Base.mapped_as_dataclass
+class ItemMatchResult:
+    __tablename__ = "item_match_result"
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True, init=False)
+    item_id: Mapped[int] = mapped_column(
+        ForeignKey("xml_import_items.id", ondelete="CASCADE"), nullable=False
+    )
+    nome: Mapped[str] = mapped_column(
+        String(255),
+        nullable=True,
+        comment="Nome do item no ERP (X3).",
+    )
+    quantidade: Mapped[Decimal] = mapped_column(
+        Numeric(15, 4),
+        nullable=True,
+        comment="Quantidade do item no ERP (X3).",
+    )
+    valor_unitario: Mapped[Decimal] = mapped_column(
+        Numeric(15, 4),
+        nullable=True,
+        comment="Valor unitário do item no ERP (X3).",
+    )
     codigo_fiscal: Mapped[str] = mapped_column(
         String(10),
         nullable=True,
         index=True,
         comment="CFOP do item da NF-e. Campo X3: XQCFOP.",
-        init=False,
     )
 
     origem_icms: Mapped[str | None] = mapped_column(
@@ -154,7 +215,6 @@ class XMLImportItems:
         String(4),
         nullable=True,
         comment="CST/CSOSN do ICMS do item. Campo X3: XQCSTICMS.",
-        init=False,
     )
 
     codigo_tributario_ipi: Mapped[str | None] = mapped_column(
@@ -182,16 +242,21 @@ class XMLImportItems:
         Integer,
         nullable=True,
         comment="Número da linha do pedido/nota no X3. Ex.: POPLIN = 1000, 2000, 3000...",
-        init=False,
     )
 
     item_referencia: Mapped[int | None] = mapped_column(
         Integer,
         nullable=True,
         comment="Código de referência do item/produto no X3. Relacionado ao ITMREF.",
-        init=False,
     )
-
+    status: Mapped[ERPStatus] = mapped_column(
+        nullable=False,
+        default=ERPStatus.SEM_DIVERGENCIA,
+        index=True,
+    )
+    item: Mapped["XMLImportItems"] = relationship(
+        "XMLImportItems", back_populates="match_result", init=False
+    )
     created_at: Mapped[str] = mapped_column(
         DateTime,
         nullable=False,
@@ -199,29 +264,11 @@ class XMLImportItems:
         comment="Data de criação",
         init=False,
     )
-    xml_import: Mapped[XMLImportModel] = relationship(
-        "XMLImportModel", back_populates="items", init=False
+    updated_at: Mapped[str] = mapped_column(
+        DateTime,
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+        comment="Data de atualização",
+        init=False,
     )
-
-    __table_args__ = (
-        UniqueConstraint(
-            "xml_import_id",
-            "product_code",
-            name="xml_import_items_xml_import_id_item_number_uindex",
-        ),
-    )
-
-    @classmethod
-    def from_extracted_data(
-        cls, schema: NFeItemSchema, xml_import_id: int
-    ) -> "XMLImportItems":
-        return cls(
-            product_code=schema.codigo,
-            product_description=schema.descricao,
-            unit=schema.unidade,
-            quantity=schema.quantidade,
-            unit_price=schema.valor_unitario,
-            total_price=schema.valor_total,
-            codigo_cfop=schema.cfop,
-            xml_import_id=xml_import_id,
-        )

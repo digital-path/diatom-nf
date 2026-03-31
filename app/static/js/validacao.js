@@ -609,54 +609,41 @@ function renderUserActions(validationResult) {
 // LOGICA DE VALIDACAO
 // ==========================================
 
-function validateData(xml, erp, found) {
+function validateData(xml, erp, found, itemStatuses) {
   if (!found || !erp) {
     return { type: 'not_found' };
   }
-  
-  // Criar mapas
-  const erpMap = {};
-  (erp.itens || []).forEach(item => {
-    erpMap[item.codigo] = item;
-  });
-  
-  const xmlMap = {};
-  (xml.itens || []).forEach(item => {
-    xmlMap[item.codigo] = item;
-  });
-  
-  // Verificar produtos faltando (estao no ERP mas nao no XML)
-  const missingProducts = (erp.itens || []).filter(item => !xmlMap[item.codigo]);
-  if (missingProducts.length > 0) {
-    return { type: 'missing_products', count: missingProducts.length };
-  }
-  
-  // Verificar valores diferentes
-  let hasValueDiff = false;
-  for (const item of (xml.itens || [])) {
-    const erpItem = erpMap[item.codigo];
-    if (erpItem && item.valorUnitario !== erpItem.valorUnitario) {
-      hasValueDiff = true;
-      break;
+
+  let valueDiff = 0;
+  let quantityDiff = 0;
+  let multipleDiff = 0;
+
+  for (const item of itemStatuses || []) {
+    switch (item.status) {
+      case 'divergencia_valor':
+        valueDiff++;
+        break;
+      case 'divergencia_quantidade':
+        quantityDiff++;
+        break;
+      case 'divergencia_multipla':
+        multipleDiff++;
+        break;
     }
   }
-  if (hasValueDiff) {
-    return { type: 'value_diff' };
+
+  if (multipleDiff > 0) {
+    return { type: 'multiple_diff', count: multipleDiff };
   }
-  
-  // Verificar quantidades diferentes
-  let quantityDiffCount = 0;
-  for (const item of (xml.itens || [])) {
-    const erpItem = erpMap[item.codigo];
-    if (erpItem && item.quantidade !== erpItem.quantidade) {
-      quantityDiffCount++;
-    }
+
+  if (valueDiff > 0) {
+    return { type: 'value_diff', count: valueDiff };
   }
-  if (quantityDiffCount > 0) {
-    return { type: 'quantity_diff', count: quantityDiffCount };
+
+  if (quantityDiff > 0) {
+    return { type: 'quantity_diff', count: quantityDiff };
   }
-  
-  // Tudo certo
+
   return { type: 'success' };
 }
 

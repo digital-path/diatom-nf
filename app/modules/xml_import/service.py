@@ -1,7 +1,7 @@
 import asyncio
 import re
 import unicodedata
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from app.core.logging import logger
 
 from dateutil.parser import parse
@@ -231,6 +231,24 @@ class XMLMatcher:
         _match_1 = self._similaridade(_result, _item)
         _match_2 = self._similaridade(_item, _result)
         return max(_match_1, _match_2) > threshold
+
+    def same_value(
+        self, *, result: dict, item: XMLImportItems, threshold=Decimal("0.5")
+    ):
+        valor_item = item.unit_price.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        valor_result = Decimal(result["valor_unitario"]).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+        if abs(valor_item - valor_result) > threshold:
+            return False
+        return True
+
+    def same_quantity(self, *, result: dict, item: XMLImportItems, threshold=1):
+        quantidade_item = int(item.quantity)
+        quantidade_result = int(result["quantidade"])
+        if abs(quantidade_item - quantidade_result) > threshold:
+            return False
+        return True
 
     async def match(self, xml, pedidos):
         nf = self._normalizar_nf(xml)

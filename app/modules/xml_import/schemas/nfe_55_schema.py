@@ -8,7 +8,7 @@ from typing_extensions import Annotated
 from app.modules.xml_import.schemas.extract.base import (BaseExtractedSchema,
                                                          BaseItemSchema)
 
-CNPJStr = Annotated[str, StringConstraints(min_length=14, max_length=14)]
+CNPJStr = Annotated[str, StringConstraints(min_length=11, max_length=14)]
 ChaveNFeStr = Annotated[str, StringConstraints(min_length=44, max_length=44)]
 
 

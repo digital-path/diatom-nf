@@ -103,39 +103,62 @@ async def validacao(
     session: AsyncSession = Depends(get_session),
     x3_client: X3HttpClient = Depends(get_x3_client),
 ):
-
     tracking_service = TrackingService(session, x3_client)
     tracking_model = await tracking_service.get_by_id(xml_id)
+
+    if not tracking_model or not tracking_model.xml_import:
+        return {"type": "not_found"}
+
+    xml_import = tracking_model.xml_import
+
+    # 🔹 Itens do XML (sempre existem)
     items = [
         {
-            "codigo": item.item_referencia,
+            "codigo": item.product_code,
             "descricao": item.product_description,
             "quantidade": item.quantity,
             "valorUnitario": item.unit_price,
         }
-        for item in tracking_model.xml_import.items
+        for item in xml_import.items
     ]
+
+    # 🔹 Itens do ERP (só quando existir match)
+    items_match = []
+    for item in xml_import.items:
+        match = item.match_result
+
+        if not match:
+            continue  # 👈 ignora item sem match
+
+        items_match.append(
+            {
+                "codigo": item.product_code,
+                "descricao": getattr(match, "nome", None),
+                "quantidade": getattr(match, "quantidade", None),
+                "valorUnitario": getattr(match, "valor_unitario", None),
+                "status": match.status.value if match.status else None,
+            }
+        )
+
+    has_pedido = bool(xml_import.codigo_pedido)
+
     return {
         "xml": {
             "numero": tracking_model.tracking_code,
-            "serie": tracking_model.xml_import.serie_nfe,
-            "dataEmissao": tracking_model.xml_import.created_at.strftime("%d/%m/%Y"),
-            "fornecedor": tracking_model.xml_import.razao_social_emissor,
-            "cnpj": tracking_model.xml_import.cnpj_emissor,
-            "pedidoRef": tracking_model.xml_import.codigo_pedido
-            if tracking_model.xml_import.codigo_pedido
-            else None,
+            "serie": xml_import.serie_nfe,
+            "dataEmissao": xml_import.created_at.strftime("%d/%m/%Y"),
+            "fornecedor": xml_import.razao_social_emissor,
+            "cnpj": xml_import.cnpj_emissor,
+            "pedidoRef": xml_import.codigo_pedido or None,
             "itens": items,
         },
         "erp": {
-            "numero": tracking_model.xml_import.codigo_pedido
-            if tracking_model.xml_import.codigo_pedido
-            else None,
-            "dataCriacao": tracking_model.xml_import.created_at.strftime("%d/%m/%Y"),
-            "status": tracking_model.xml_import.status.upper(),
-            "cliente": tracking_model.xml_import.razao_social_emissor,
+            "numero": xml_import.codigo_pedido or None,
+            "dataCriacao": xml_import.created_at.strftime("%d/%m/%Y"),
+            "status": xml_import.status.upper(),
+            "cliente": xml_import.razao_social_emissor,
             "vendedor": "Joao Silva",
-            "itens": items,
+            "itens": items_match if has_pedido else [],  # 👈 evita confusão
         },
-        "found": True if tracking_model.xml_import.codigo_pedido else False,
+        "found": has_pedido,
     }
