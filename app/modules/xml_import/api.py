@@ -15,7 +15,7 @@ from app.modules.xml_import.exceptions.exceptions import (
     XmlAlreadyExistsException,
     XMLInvalidException,
 )
-from app.modules.xml_import.schemas.nfe_55_schema import NFeSchema
+from app.modules.xml_import.schemas.nfe_55_schema import ActionRequest, NFeSchema
 from app.modules.xml_import.schemas.response_schema import ResponseSchema
 from app.modules.xml_import.service import XMLImportService
 from app.shared.deps.db import get_session
@@ -162,3 +162,17 @@ async def validacao(
         },
         "found": has_pedido,
     }
+
+
+# ---------------
+# Actions API
+# ---------------
+@router.post("/action")
+async def execute_action(
+    request: ActionRequest,
+    session: AsyncSession = Depends(get_session),
+    x3_client: X3HttpClient = Depends(get_x3_client),
+):
+    breakpoint()
+    xml_import_service = XMLImportService(session, x3_client)
+    return await xml_import_service.execute_action(action)

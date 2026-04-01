@@ -2,11 +2,14 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Optional
 
-from pydantic import StringConstraints
+from pydantic import BaseModel, Field, StringConstraints
 from typing_extensions import Annotated
 
-from app.modules.xml_import.schemas.extract.base import (BaseExtractedSchema,
-                                                         BaseItemSchema)
+from app.core.enums.xml_import_status import TipoAcao
+from app.modules.xml_import.schemas.extract.base import (
+    BaseExtractedSchema,
+    BaseItemSchema,
+)
 
 CNPJStr = Annotated[str, StringConstraints(min_length=11, max_length=14)]
 ChaveNFeStr = Annotated[str, StringConstraints(min_length=44, max_length=44)]
@@ -104,3 +107,12 @@ class NFeSchema(BaseExtractedSchema):
                 for item in data.get("itens", [])
             ],
         )
+
+
+class ActionRequest(BaseModel):
+    action: TipoAcao
+    numero_nota_fiscal: Annotated[str | None, Field(alias="numeroNotaFiscal")] = None
+    numero_pedido: Annotated[str | None, Field(alias="numeroPedido")] = None
+    numero_nota_fiscal: Annotated[str | None, Field(alias="numeroNotaFiscal")]
+    tipo_acao: Annotated[str | None, Field(alias="tipoAcao")] = None
+    observacao: Annotated[str | None, Field(alias="observacao")] = None

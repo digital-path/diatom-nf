@@ -9,120 +9,6 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="{{ url_for('static', path='css/validacao.css') }}">
-  <style>
-    /* Loading State */
-    .loading-section {
-      display: flex;
-      justify-content: center;
-      align-items: center;
-      min-height: 300px;
-    }
-    
-    .loading-card {
-      background: var(--color-card);
-      padding: 48px;
-      border-radius: var(--radius);
-      box-shadow: var(--shadow-md);
-      text-align: center;
-    }
-    
-    .loading-spinner {
-      width: 48px;
-      height: 48px;
-      border: 4px solid var(--color-border);
-      border-top-color: var(--color-primary);
-      border-radius: 50%;
-      margin: 0 auto 16px;
-      animation: spin 1s linear infinite;
-    }
-    
-    @keyframes spin {
-      to { transform: rotate(360deg); }
-    }
-    
-    .loading-card p {
-      color: var(--color-text-secondary);
-      font-size: 0.95rem;
-    }
-    
-    /* Error State */
-    .error-section {
-      display: flex;
-      justify-content: center;
-      align-items: center;
-      min-height: 300px;
-    }
-    
-    .error-card {
-      background: var(--color-card);
-      padding: 48px;
-      border-radius: var(--radius);
-      box-shadow: var(--shadow-md);
-      text-align: center;
-      max-width: 480px;
-    }
-    
-    .error-icon {
-      width: 64px;
-      height: 64px;
-      border-radius: 50%;
-      background: var(--color-error-bg);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      margin: 0 auto 16px;
-    }
-    
-    .error-icon i {
-      font-size: 1.75rem;
-      color: var(--color-error);
-    }
-    
-    .error-card h3 {
-      font-size: 1.25rem;
-      font-weight: 600;
-      margin-bottom: 8px;
-      color: var(--color-text);
-    }
-    
-    .error-card p {
-      color: var(--color-text-secondary);
-      margin-bottom: 24px;
-    }
-    
-    .retry-btn {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      padding: 12px 24px;
-      background: var(--color-primary);
-      color: white;
-      border: none;
-      border-radius: var(--radius-sm);
-      font-size: 0.95rem;
-      font-weight: 500;
-      cursor: pointer;
-      transition: background 0.2s;
-    }
-    
-    .retry-btn:hover {
-      background: var(--color-primary-light);
-    }
-    
-    /* Content sections - hidden initially */
-    .content-section {
-      display: none;
-    }
-    
-    .content-section.visible {
-      display: block;
-    }
-    
-    /* Info cards grid visible */
-    .info-cards.visible {
-      display: grid;
-    }
-  </style>
 </head>
 <body>
   <div class="container">
@@ -139,11 +25,19 @@
       </div>
     </header>
 
+    <!-- Botão Voltar -->
+    <div class="back-button-container">
+      <button class="back-btn" onclick="goBack()">
+        <i class="fas fa-arrow-left"></i>
+        Voltar para Tela Principal
+      </button>
+    </div>
+
     <!-- Loading State -->
     <section class="loading-section" id="loadingSection">
       <div class="loading-card">
         <div class="loading-spinner"></div>
-        <p>Carregando dados de validacao...</p>
+        <p>Carregando dados de validação...</p>
       </div>
     </section>
 
@@ -154,7 +48,7 @@
           <i class="fas fa-exclamation-triangle"></i>
         </div>
         <h3>Erro ao Carregar Dados</h3>
-        <p id="errorMessage">Ocorreu um erro ao carregar os dados de validacao.</p>
+        <p id="errorMessage">Ocorreu um erro ao carregar os dados de validação.</p>
         <button class="retry-btn" onclick="retryLoad()">
           <i class="fas fa-redo"></i> Tentar Novamente
         </button>
@@ -248,7 +142,7 @@
       <div class="user-actions-card">
         <div class="user-actions-header">
           <i class="fas fa-hand-pointer"></i>
-          <h2>Acao Requerida</h2>
+          <h2>Ação Requerida</h2>
         </div>
         <div class="user-actions-body">
           <div class="user-actions-buttons" id="userActionsButtons">
@@ -258,15 +152,15 @@
       </div>
     </section>
 
-    <!-- Modal de Confirmacao -->
+    <!-- Modal de Confirmação -->
     <div class="modal-overlay" id="modalOverlay">
       <div class="modal" id="confirmModal">
         <div class="modal-header" id="modalHeader">
           <i class="fas fa-question-circle"></i>
-          <h3 id="modalTitle">Confirmar Acao</h3>
+          <h3 id="modalTitle">Confirmar Ação</h3>
         </div>
         <div class="modal-body">
-          <p id="modalMessage">Tem certeza que deseja realizar esta acao?</p>
+          <p id="modalMessage">Tem certeza que deseja realizar esta ação?</p>
           <div class="modal-details" id="modalDetails"></div>
         </div>
         <div class="modal-footer">
@@ -280,16 +174,16 @@
       </div>
     </div>
 
-    <!-- Modal de Observacao -->
+    <!-- Modal de Observação -->
     <div class="modal-overlay" id="observationModalOverlay">
       <div class="modal observation-modal" id="observationModal">
         <div class="modal-header warning">
           <i class="fas fa-edit"></i>
-          <h3>Adicionar Observacao</h3>
+          <h3>Adicionar Observação</h3>
         </div>
         <div class="modal-body">
-          <p>Descreva o motivo da rejeicao ou pendencia:</p>
-          <textarea id="observationText" placeholder="Digite sua observacao aqui..." rows="4"></textarea>
+          <p>Descreva o motivo da rejeição ou pendência:</p>
+          <textarea id="observationText" placeholder="Digite sua observação aqui..." rows="4"></textarea>
         </div>
         <div class="modal-footer">
           <button class="modal-btn cancel" id="observationCancel">
@@ -302,11 +196,35 @@
       </div>
     </div>
 
-    <!-- Toast de Notificacao -->
+    <!-- Modal de Inserir Pedido Manualmente -->
+    <div class="modal-overlay" id="manualOrderModalOverlay">
+      <div class="modal manual-order-modal" id="manualOrderModal">
+        <div class="modal-header info">
+          <i class="fas fa-keyboard"></i>
+          <h3>Inserir Número do Pedido</h3>
+        </div>
+        <div class="modal-body">
+          <p>Digite o número do pedido para vincular a esta nota fiscal:</p>
+          <div class="input-group">
+            <label for="manualOrderNumber">Número do Pedido</label>
+            <input type="text" id="manualOrderNumber" placeholder="Ex: 12345" autocomplete="off">
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button class="modal-btn cancel" id="manualOrderCancel">
+            <i class="fas fa-times"></i> Cancelar
+          </button>
+          <button class="modal-btn confirm" id="manualOrderConfirm">
+            <i class="fas fa-link"></i> Vincular Pedido
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Toast de Notificação -->
     <div class="toast-container" id="toastContainer"></div>
   </div>
 
   <script src="{{ url_for('static', path='js/validacao.js') }}"></script>
 </body>
 </html>
-
