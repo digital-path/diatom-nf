@@ -1,5 +1,6 @@
 import asyncio
 import re
+from typing import Mapping
 import unicodedata
 from decimal import ROUND_HALF_UP, Decimal
 from app.core.logging import logger
@@ -20,6 +21,7 @@ from app.modules.xml_import.model import XMLImportItems, XMLImportModel
 from app.modules.xml_import.repository import XMLImportRepository
 from app.modules.xml_import.schemas.nfe_55_schema import NFeSchema
 from app.shared.services.base import BaseService
+from app.core.config import settings
 
 
 class XMLImportService(BaseService):
@@ -49,6 +51,14 @@ class XMLImportService(BaseService):
 
     async def find_outbox_by_id(self, id: int) -> XMLImportModel | None:
         return await self.repo.find_outbox_by_id(id)
+
+    async def create_receipt_in_x3(self, xml: str):
+        return await self.client.post(settings.x3_base_send_url, xml)
+
+    async def update_lines(
+        self, invoice_id: int, lines: Mapping[str, str | None]
+    ) -> int:
+        return await self.repo.update_lines(invoice_id, lines)
 
 
 class XMLMatcher:

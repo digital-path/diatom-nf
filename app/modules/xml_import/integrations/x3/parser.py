@@ -1,5 +1,7 @@
 from pydantic import BaseModel
 
+from xml.etree import ElementTree as ET
+
 
 class Pedidos(BaseModel):
     codigo_fornecedor: str
@@ -46,3 +48,99 @@ def parser_x3_to_product(
         }
         for d in data
     ]
+
+
+def extrair_pthnum_e_impostos_por_poplin(soap_xml: str) -> dict[str, str] | None:
+    """
+    Extrai da resposta SOAP do X3:
+
+    - PTHNUM
+    - Para cada linha da TAB PTH1_2, associa o POPLIN com:
+        - XQCFOP
+        - XQORIGEMICMS
+        - XQCSTICMS
+        - XQCSTIPI
+        - XQCSTPIS
+        - XQCSTCOF
+
+    Retorno:
+    {
+        "pthnum": "DM0012603REC00000010",
+        "linhas": {
+            1000: {
+                "XQCFOP": "1556",
+                "XQORIGEMICMS": "0",
+                "XQCSTICMS": "90",
+                "XQCSTIPI": "03",
+                "XQCSTPIS": "98",
+                "XQCSTCOF": "98",
+            },
+            ...
+        }
+    }
+
+    Retorna None se não conseguir encontrar o XML interno.
+    """
+
+    root = ET.fromstring(soap_xml)
+
+    ns = {
+        "soapenv": "http://schemas.xmlsoap.org/soap/envelope/",
+        "wss": "http://www.adonix.com/WSS",
+        "xsd": "http://www.w3.org/2001/XMLSchema",
+    }
+
+    result_xml_el = root.find(".//resultXml", ns)
+    if result_xml_el is None or not result_xml_el.text:
+        return None
+
+    result_root = ET.fromstring(result_xml_el.text)
+
+    pthnum = None
+    for fld in result_root.findall(".//FLD"):
+        if fld.attrib.get("NAME") == "PTHNUM":
+            pthnum = fld.text
+            break
+
+    campos_desejados = {
+        "XQCFOP",
+        "XQORIGEMICMS",
+        "XQCSTICMS",
+        "XQCSTIPI",
+        "XQCSTPIS",
+        "XQCSTCOF",
+    }
+
+    linhas: dict[int, dict[str, str | None]] = {}
+
+    for lin in result_root.findall('.//TAB[@ID="PTH1_2"]/LIN'):
+        valores: dict[str, str | None] = {}
+        poplin: int | None = None
+
+        for fld in lin.findall("./FLD"):
+            name = fld.attrib.get("NAME")
+            text = fld.text
+
+            if name == "POPLIN":
+                try:
+                    poplin = int(text) if text is not None and text != "" else None
+                except ValueError:
+                    poplin = None
+
+            elif name in campos_desejados:
+                valores[name] = text
+
+        if poplin is not None:
+            linhas[poplin] = {
+                "XQCFOP": valores.get("XQCFOP"),
+                "XQORIGEMICMS": valores.get("XQORIGEMICMS"),
+                "XQCSTICMS": valores.get("XQCSTICMS"),
+                "XQCSTIPI": valores.get("XQCSTIPI"),
+                "XQCSTPIS": valores.get("XQCSTPIS"),
+                "XQCSTCOF": valores.get("XQCSTCOF"),
+            }
+
+    return {
+        "pthnum": pthnum,
+        "linhas": linhas,
+    }

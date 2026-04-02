@@ -1,6 +1,10 @@
 import httpx
-from tenacity import (retry, retry_if_exception_type, stop_after_attempt,
-                      wait_exponential)
+from tenacity import (
+    retry,
+    retry_if_exception_type,
+    stop_after_attempt,
+    wait_exponential,
+)
 
 retry_policy = retry(
     reraise=True,
@@ -20,6 +24,9 @@ retry_policy = retry(
 class X3HttpClient:
     def __init__(self, client: httpx.AsyncClient):
         self.client = client
+
+    def __repr__(self):
+        return f"<X3HttpClient client={self.client}>"
 
     @retry_policy
     async def get(self, url: str) -> httpx.Response:

@@ -22,7 +22,8 @@ class TrackingRepository(BaseRepository):
 
     async def get_all(self) -> list[DocumentTrackingModel]:
         stmt = select(DocumentTrackingModel).options(
-            selectinload(DocumentTrackingModel.xml_import)
+            selectinload(DocumentTrackingModel.xml_import),
+            selectinload(DocumentTrackingModel.purchase_order),
         )
         result = await self.session.execute(stmt)
         return result.scalars().all()
@@ -32,10 +33,25 @@ class TrackingRepository(BaseRepository):
             select(DocumentTrackingModel)
             .where(DocumentTrackingModel.id == id)
             .options(
+                selectinload(DocumentTrackingModel.xml_import)
+                .selectinload(XMLImportModel.items)
+                .selectinload(XMLImportItems.match_result),
+                selectinload(DocumentTrackingModel.purchase_order),
+            )
+        )
+
+        result = await self.session.execute(stmt)
+        return result.scalar_one_or_none()
+
+    async def get_by_tracking_code(self, code: str) -> DocumentTrackingModel | None:
+        stmt = (
+            select(DocumentTrackingModel)
+            .where(DocumentTrackingModel.tracking_code == code)
+            .options(
                 selectinload(DocumentTrackingModel.xml_import),
                 selectinload(DocumentTrackingModel.xml_import)
-                    .selectinload(XMLImportModel.items)
-                    .selectinload(XMLImportItems.match_result),
+                .selectinload(XMLImportModel.items)
+                .selectinload(XMLImportItems.match_result),
             )
         )
 

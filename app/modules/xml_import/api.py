@@ -3,8 +3,10 @@ import json
 from fastapi import APIRouter, Depends, File, Form, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.enums.xml_import_status import TipoAcao
 from app.core.integrations.x3 import X3HttpClient
 from app.core.logging import logger
+from app.modules import purchase_order
 from app.modules.outbox.schemas.db_schema import OutboxEventCreate, OutBoxPayload
 from app.modules.outbox.service import OutBoxService
 from app.modules.tracking.schemas.respost import RecebidosRespostListSchema
@@ -68,7 +70,7 @@ async def import_xml(
             xml_model = await xml_import_service.create_xml_import(schema)
             await xml_import_service.create_xml_import_items(schema.itens, xml_model.id)
             send_reception_event = OutboxEventCreate(
-                aggregate_type="invoice",
+                aggregate_type="xml_model",
                 aggregate_id=xml_model.id,
                 tracking_id=tracking_model.id,
                 enqued_by="import_xml",
@@ -110,6 +112,7 @@ async def validacao(
         return {"type": "not_found"}
 
     xml_import = tracking_model.xml_import
+    purchase_order = tracking_model.purchase_order
 
     # 🔹 Itens do XML (sempre existem)
     items = [
@@ -140,7 +143,7 @@ async def validacao(
             }
         )
 
-    has_pedido = bool(xml_import.codigo_pedido)
+    has_pedido = bool(purchase_order.order)
 
     return {
         "xml": {
@@ -149,11 +152,11 @@ async def validacao(
             "dataEmissao": xml_import.created_at.strftime("%d/%m/%Y"),
             "fornecedor": xml_import.razao_social_emissor,
             "cnpj": xml_import.cnpj_emissor,
-            "pedidoRef": xml_import.codigo_pedido or None,
+            "pedidoRef": has_pedido or None,
             "itens": items,
         },
         "erp": {
-            "numero": xml_import.codigo_pedido or None,
+            "numero": purchase_order.order if purchase_order.order else None,
             "dataCriacao": xml_import.created_at.strftime("%d/%m/%Y"),
             "status": xml_import.status.upper(),
             "cliente": xml_import.razao_social_emissor,
@@ -167,12 +170,37 @@ async def validacao(
 # ---------------
 # Actions API
 # ---------------
+
 @router.post("/action")
 async def execute_action(
     request: ActionRequest,
     session: AsyncSession = Depends(get_session),
     x3_client: X3HttpClient = Depends(get_x3_client),
 ):
-    breakpoint()
-    xml_import_service = XMLImportService(session, x3_client)
-    return await xml_import_service.execute_action(action)
+    tracking_service = TrackingService(session, x3_client)
+    outbox_service = OutBoxService(session, x3_client)
+    tracking_model = await tracking_service.get_by_tracking_code(code=request.numero_nota_fiscal)
+    if request.action == TipoAcao.ACCEPT:
+        send_reception_event = OutboxEventCreate(
+                aggregate_type="tracking_model",
+                aggregate_id=tracking_model.id,
+                tracking_id=tracking_model.id,
+                enqued_by="import_xml",
+                event_type=OutboxEventType.RECEIPT_CREATED,
+                payload=OutBoxPayload(
+                    quotation_id=tracking_model.id,
+                    quotation_number=tracking_model.tracking_code,
+                ),
+            )
+        await outbox_service.create(send_reception_event)
+        
+        
+        pass
+    elif request.action == TipoAcao.REJECT:
+        # Lógica para rejeitar a nota fiscal
+        pass
+    elif request.action == TipoAcao.SEARCH_MANUAL:
+        # Lógica para marcar a nota fiscal como pendente
+        pass
+    
+    await session.commit()

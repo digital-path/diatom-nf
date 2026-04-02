@@ -9,6 +9,7 @@ from app.core.enums.fiscal_status import FiscalDocumentStatus
 from app.db.base import Base
 
 if TYPE_CHECKING:
+    from app.modules.purchase_order.model import PurchaseOrderModel
     from app.modules.xml_import.model import XMLImportModel
 
 
@@ -59,6 +60,13 @@ class DocumentTrackingModel:
 
     xml_import: Mapped[XMLImportModel] = relationship(
         "XMLImportModel",
+        back_populates="tracking",
+        uselist=False,
+        init=False,
+    )
+    
+    purchase_order: Mapped[PurchaseOrderModel | None] = relationship(
+        "PurchaseOrderModel",
         back_populates="tracking",
         uselist=False,
         init=False,

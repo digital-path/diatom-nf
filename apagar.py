@@ -1,5 +1,6 @@
 import asyncio
 
-from app.workers.jobs import find_purchase_order
+from app.workers.jobs import find_purchase_order, receipt_created
 
-asyncio.run(find_purchase_order(2))
+asyncio.run(receipt_created(4))
+

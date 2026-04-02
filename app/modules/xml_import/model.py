@@ -34,10 +34,14 @@ class XMLImportModel:
     tracking: Mapped[DocumentTrackingModel] = relationship("DocumentTrackingModel")
 
     chave_nfe: Mapped[str] = mapped_column(
-        unique=True, nullable=False, index=True, comment="Chave da NFe"
+        unique=True, nullable=False, index=True, comment="Chave da NFe.CHAVENFE"
     )
-    numero_nfe: Mapped[str] = mapped_column(nullable=False, comment="Número da NFe")
-    serie_nfe: Mapped[str] = mapped_column(nullable=False, comment="Série da NFe")
+    numero_nfe: Mapped[str] = mapped_column(
+        nullable=False, comment="Número da NFe. NUMNFE"
+    )
+    serie_nfe: Mapped[str] = mapped_column(
+        nullable=False, comment="Série da NFe. SERNFE"
+    )
     cnpj_emissor: Mapped[str] = mapped_column(nullable=False, comment="CNPJ do emissor")
     razao_social_emissor: Mapped[str] = mapped_column(
         nullable=False, comment="Nome do emissor"
@@ -54,9 +58,6 @@ class XMLImportModel:
 
     cnpj_destinatario: Mapped[str] = mapped_column(
         nullable=False, comment="CNPJ do destinatário"
-    )
-    codigo_pedido: Mapped[str] = mapped_column(
-        nullable=True, comment="Código do pedido relacionado à NFe. POHNUM", init=False
     )
 
     status: Mapped[XMLStatus] = mapped_column(

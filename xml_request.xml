@@ -1,0 +1,24 @@
+
+    <soapenv:Envelope xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xmlns:xsd="http://www.w3.org/2001/XMLSchema"
+    xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"
+    xmlns:wss="http://www.adonix.com/WSS">
+    <soapenv:Header/>
+    <soapenv:Body>
+        <wss:save soapenv:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">
+            <callContext xsi:type="wss:CAdxCallContext">
+                <codeLang xsi:type="xsd:string">POR</codeLang>
+                <poolAlias xsi:type="xsd:string">WSPOOLHOM</poolAlias>
+                <poolId xsi:type="xsd:string"></poolId>
+                <requestConfig xsi:type="xsd:string">
+                </requestConfig>
+            </callContext>
+            <publicName xsi:type="xsd:string">YPTH</publicName>
+            <objectXml xsi:type="xsd:string">
+               <?xml version="1.0" encoding="UTF-8"?>
+                <PARAM><FLD NAME="PRHFCY">DM001</FLD><FLD NAME="BPSNUM">BR00001344</FLD><FLD NAME="RCPDAT">20260402</FLD><FLD NAME="CODOPF">131</FLD><FLD NAME="NUMNFE">47642</FLD><FLD NAME="SERNFE">1</FLD><FLD NAME="CHAVENFE">35260115207513000145550010000476421260121113</FLD><FLD NAME="CUR">BRL</FLD><TAB ID="PTH1_2"><LIN NUM="12"><FLD NAME="POHNUM">C00060904</FLD><FLD NAME="POPLIN">12000</FLD><FLD NAME="XQCFOP">1556</FLD><FLD NAME="XQCSTICMS">90</FLD></LIN><LIN NUM="8"><FLD NAME="POHNUM">C00060904</FLD><FLD NAME="POPLIN">8000</FLD><FLD NAME="XQCFOP">1556</FLD><FLD NAME="XQCSTICMS">90</FLD></LIN><LIN NUM="3"><FLD NAME="POHNUM">C00060904</FLD><FLD NAME="POPLIN">3000</FLD><FLD NAME="XQCFOP">1556</FLD><FLD NAME="XQCSTICMS">90</FLD></LIN><LIN NUM="5"><FLD NAME="POHNUM">C00060904</FLD><FLD NAME="POPLIN">5000</FLD><FLD NAME="XQCFOP">1556</FLD><FLD NAME="XQCSTICMS">90</FLD></LIN><LIN NUM="13"><FLD NAME="POHNUM">C00060904</FLD><FLD NAME="POPLIN">13000</FLD><FLD NAME="XQCFOP">1556</FLD><FLD NAME="XQCSTICMS">90</FLD></LIN><LIN NUM="4"><FLD NAME="POHNUM">C00060904</FLD><FLD NAME="POPLIN">4000</FLD><FLD NAME="XQCFOP">1556</FLD><FLD NAME="XQCSTICMS">90</FLD></LIN><LIN NUM="2"><FLD NAME="POHNUM">C00060904</FLD><FLD NAME="POPLIN">2000</FLD><FLD NAME="XQCFOP">1556</FLD><FLD NAME="XQCSTICMS">90</FLD></LIN><LIN NUM="10"><FLD NAME="POHNUM">C00060904</FLD><FLD NAME="POPLIN">10000</FLD><FLD NAME="XQCFOP">1556</FLD><FLD NAME="XQCSTICMS">90</FLD></LIN><LIN NUM="9"><FLD NAME="POHNUM">C00060904</FLD><FLD NAME="POPLIN">9000</FLD><FLD NAME="XQCFOP">1556</FLD><FLD NAME="XQCSTICMS">90</FLD></LIN><LIN NUM="11"><FLD NAME="POHNUM">C00060904</FLD><FLD NAME="POPLIN">11000</FLD><FLD NAME="XQCFOP">1556</FLD><FLD NAME="XQCSTICMS">90</FLD></LIN><LIN NUM="7"><FLD NAME="POHNUM">C00060904</FLD><FLD NAME="POPLIN">7000</FLD><FLD NAME="XQCFOP">1556</FLD><FLD NAME="XQCSTICMS">90</FLD></LIN><LIN NUM="6"><FLD NAME="POHNUM">C00060904</FLD><FLD NAME="POPLIN">6000</FLD><FLD NAME="XQCFOP">1556</FLD><FLD NAME="XQCSTICMS">90</FLD></LIN><LIN NUM="1"><FLD NAME="POHNUM">C00060904</FLD><FLD NAME="POPLIN">1000</FLD><FLD NAME="XQCFOP">1556</FLD><FLD NAME="XQCSTICMS">90</FLD></LIN></TAB><FLD NAME="OBSADIC" /></PARAM>
+            ]]>
+                </objectXml>
+            </wss:save>
+        </soapenv:Body>
+    </soapenv:Envelope>

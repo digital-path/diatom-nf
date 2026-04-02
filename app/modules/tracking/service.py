@@ -8,14 +8,15 @@ from app.shared.services.document_counter_service import DocumentCounterService
 
 
 def tracking_to_dict(tracking: DocumentTrackingModel):
+    order = tracking.purchase_order.order if tracking.purchase_order else None
     return {
         "id": tracking.id,
         "numero": tracking.xml_import.numero_nfe,
         "status": tracking.xml_import.status.lower(),
         "serie": tracking.xml_import.serie_nfe,
         "chave": tracking.xml_import.chave_nfe,
-        "pedido_erp": tracking.xml_import.codigo_pedido if tracking.xml_import.codigo_pedido else None,
-        "pedido_encontrado": True if tracking.xml_import.codigo_pedido else False,
+        "pedido_erp": order,
+        "pedido_encontrado": True if order else False,
         "fornecedor": tracking.xml_import.razao_social_emissor,
         "cnpj": tracking.xml_import.cnpj_emissor,
         "valor_total": tracking.xml_import.valor_total_nfe,
@@ -40,3 +41,6 @@ class TrackingService(BaseService):
 
     async def get_by_id(self, id: int) -> DocumentTrackingModel | None:
         return await self.repo.get_by_id(id)
+    
+    async def get_by_tracking_code(self, code: str) -> DocumentTrackingModel | None:
+        return await self.repo.get_by_tracking_code(code)

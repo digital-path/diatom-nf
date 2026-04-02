@@ -1,9 +1,10 @@
-from sqlalchemy import select
+from typing import Mapping
+
+from sqlalchemy import select, update
 from sqlalchemy.orm import selectinload
 
-from app.modules.xml_import.exceptions.exceptions import \
-    XmlAlreadyExistsException
-from app.modules.xml_import.model import XMLImportItems, XMLImportModel
+from app.modules.xml_import.exceptions.exceptions import XmlAlreadyExistsException
+from app.modules.xml_import.model import ItemMatchResult, XMLImportItems, XMLImportModel
 from app.modules.xml_import.schemas.extract.base import BaseSchema
 from app.modules.xml_import.schemas.nfe_55_schema import NFeSchema
 from app.shared.repositories.repository import BaseRepository
@@ -36,6 +37,7 @@ class XMLImportRepository(BaseRepository[XMLImportModel]):
             codigo_fornecedor=xml_import.codigo_fornecedor,
         )
 
+
         self.session.add(model)
         await self.session.flush()
         return model
@@ -61,3 +63,60 @@ class XMLImportRepository(BaseRepository[XMLImportModel]):
         )
         result = await self.session.execute(stmt)
         return result.scalars().first()
+
+    async def update_lines(
+        self,
+        invoice_id: int,
+        lines: Mapping[int, Mapping[str, str | None]],
+    ) -> int:
+        """
+        Atualiza os dados fiscais dos itens de uma NF-e já existentes no banco,
+        associando pelos campos:
+        - invoice_id
+        - linha
+
+        Espera um dicionário no formato:
+        {
+            1000: {
+                "XQCFOP": "1556",
+                "XQORIGEMICMS": "0",
+                "XQCSTICMS": "90",
+                "XQCSTIPI": "03",
+                "XQCSTPIS": "98",
+                "XQCSTCOF": "98",
+            },
+            2000: {
+                ...
+            },
+        }
+
+        Regras:
+        - só atualiza linhas existentes no banco;
+        - só atualiza itens da invoice informada;
+        - retorna a quantidade de registros efetivamente atualizados;
+        """
+        updated_count = 0
+
+        for linha, impostos in lines.items():
+            subquery = select(XMLImportItems.id).where(
+                XMLImportItems.xml_import_id == invoice_id
+            )
+            stmt = (
+                update(ItemMatchResult)
+                .where(ItemMatchResult.item_id.in_(subquery))
+                .where(ItemMatchResult.linha == linha)
+                .values(
+                    codigo_fiscal=impostos.get("XQCFOP"),
+                    origem_icms=impostos.get("XQORIGEMICMS"),
+                    codigo_tributario_icms=impostos.get("XQCSTICMS"),
+                    codigo_tributario_ipi=impostos.get("XQCSTIPI"),
+                    codigo_tributario_pis=impostos.get("XQCSTPIS"),
+                    codigo_tributario_cofins=impostos.get("XQCSTCOF"),
+                )
+            )
+
+            result = await self.session.execute(stmt)
+            updated_count += result.rowcount or 0
+
+        await self.session.flush()
+        return updated_count

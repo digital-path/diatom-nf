@@ -1,0 +1,47 @@
+from datetime import datetime
+from pydoc import describe
+from turtle import update
+from typing import TYPE_CHECKING
+
+from sqlalchemy import DateTime, ForeignKey, UniqueConstraint, func
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.db.base import Base
+
+if TYPE_CHECKING:
+    from app.shared.models.tracking import DocumentTrackingModel
+
+
+@Base.mapped_as_dataclass
+class PurchaseOrderModel:
+    __tablename__ = "purchase_order"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True, init=False)
+    tracking_id: Mapped[int] = mapped_column(
+        ForeignKey("document_tracking.id"), nullable=False, unique=True, index=True
+    )
+    order: Mapped[str] = mapped_column(
+        nullable=False,
+        unique=True,
+        index=True,
+        comment="Número do pedido de compra. POHNUM",
+        doc="Número do pedido de compra. POHNUM",
+    )
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, server_default=func.now(), nullable=False, init=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime,
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+        init=False,
+    )
+
+    tracking: Mapped["DocumentTrackingModel"] = relationship(
+        "DocumentTrackingModel",
+        back_populates="purchase_order",
+        uselist=False,
+        init=False,
+    )
