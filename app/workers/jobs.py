@@ -2,10 +2,10 @@ from app.core.enums.fiscal_status import FiscalDocumentStatus
 from app.core.enums.pedido import TipoPedido
 from app.core.enums.xml_import_status import ERPStatus, XMLStatus
 from app.core.logging import logger
-from app.modules import purchase_order
 from app.modules.outbox.decorators import OutboxContext, outbox_job
-from app.modules.outbox.schemas.db_schema import OutBoxPayload, OutboxEventCreate
+from app.modules.outbox.schemas.db_schema import OutboxEventCreate, OutBoxPayload
 from app.modules.purchase_order.service import PurchaseOrderService
+from app.modules.reception.service import ReceptionService
 from app.modules.xml_import.integrations.x3.http.query import (
     get_order_by_cnpj_fornecedor,
 )
@@ -56,7 +56,7 @@ async def find_purchase_order(event: OutboxContext) -> None:
         order = resultado["pedido"].pedido
         results = await matcher.match_itens(resultado)
         xml_import_model.status = XMLStatus.VALIDADO
-        
+
         await purchase_order_service.create_purchase_order(
             purchase_order_data=order, tracking_id=tracking_model.id
         )
@@ -127,7 +127,9 @@ async def receipt_created(event: OutboxContext) -> None:
     session = event.session
     client = event.x3_client
 
-    nfe_service = XMLImportService(session=session, client=client)
+    xml_import_service = XMLImportService(session=session, client=client)
+    reception_service = ReceptionService(session=session, client=client)
+
     logger.info("Criando o objeto xml")
     xml_object = build_ypth_from_purchase_orders(
         items=event.tracking_model.xml_import.items,
@@ -136,42 +138,48 @@ async def receipt_created(event: OutboxContext) -> None:
     )
     xml = map_purchase_order_to_x3_xml(xml_object, public_name="YPTH")
     logger.info("Enviando o xml para a X3")
-    x3_response = await nfe_service.create_receipt_in_x3(xml)
+    x3_response = await xml_import_service.create_receipt_in_x3(xml)
     write_log(xml, x3_response.text)
     logger.debug("Salvando o xml da resposta da X3")
     pthnum = extrair_pthnum_e_impostos_por_poplin(x3_response.text)
     if not pthnum:
         logger.error("Nao foi possivel extrair o PTHNUM da resposta da X3")
-        raise Exception("Nao foi possivel extrair o PTHNUM") # TODO criar exception customizada
-    row_update = await nfe_service.update_lines(
+        raise Exception(
+            "Nao foi possivel extrair o PTHNUM"
+        )  # TODO criar exception customizada
+    row_update = await xml_import_service.update_lines(
         invoice_id=event.tracking_model.xml_import.id,
         lines=pthnum["linhas"],
     )
     logger.info(f"Linhas atualizadas: {row_update}")
-    breakpoint()
 
-    await nfe_service.update_invoice_nfe_codigo_recepcao(
-        invoice_id=event.fiscal_tracking_model.invoice.id,
-        codigo_recepcao=pthnum["pthnum"],
+    await reception_service.create_reception(
+        tracking_id=event.tracking_model.id, reception_code=pthnum["pthnum"]
     )
+
+    # await xml_import_service.update_invoice_nfe_codigo_recepcao(
+    #     invoice_id=event.fiscal_tracking_model.invoice.id,
+    #     codigo_recepcao=pthnum["pthnum"],
+    # )
     logger.info(f"PTHNUM atualizado: {pthnum['pthnum']}")
 
     if not pthnum:
         logger.error("Nao foi possivel extrair o PTHNUM da resposta da X3")
         raise Exception("Nao foi possivel extrair o PTHNUM")
 
-    event.fiscal_tracking_model.status = FiscalDocumentStatus.RECEIPT_CREATED
+    event.tracking_model.status = FiscalDocumentStatus.RECEPTION_DONE
 
-    session.add(event.fiscal_tracking_model)
+    session.add(event.tracking_model)
 
     send_reception_event = OutboxEventCreate(
-        aggregate_type="invoice",
-        aggregate_id=event.fiscal_tracking_model.id,
-        enqued_by="create_receipt",
-        event_type=OutboxEventType.INVOICE_CREATED,
+        aggregate_type="tracking_model",
+        aggregate_id=event.tracking_model.id,
+        enqued_by="receipt_created",
+        tracking_id=event.tracking_model.id,
+        event_type=OutboxEventType.BILLING_CREATED,
         payload=OutBoxPayload(
-            quotation_id=event.fiscal_tracking_model.id,
-            quotation_number=event.fiscal_tracking_model.tracking_code,
+            quotation_id=event.tracking_model.id,
+            quotation_number=event.tracking_model.tracking_code,
         ),
     )
     await event.outbox_service.create(send_reception_event)

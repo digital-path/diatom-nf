@@ -4,8 +4,7 @@ import time
 from dataclasses import dataclass
 from datetime import timedelta
 from functools import wraps
-from typing import (TYPE_CHECKING, Awaitable, Callable, Optional, ParamSpec,
-                    TypeVar)
+from typing import TYPE_CHECKING, Awaitable, Callable, Optional, ParamSpec, TypeVar
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -14,8 +13,7 @@ from app.core.logging import logger
 from app.db import models  # noqa F401
 from app.db.session import SessionProd
 from app.modules.outbox.model import OutBoxEventModel, OutboxStatus
-from app.modules.outbox.schemas.db_schema import (OutboxEventCreate,
-                                                  OutBoxPayload)
+from app.modules.outbox.schemas.db_schema import OutboxEventCreate, OutBoxPayload
 from app.modules.tracking.service import TrackingService
 from app.shared.constants import POLLER_MAX_ATTEMPTS, POLLER_SAMPLE_RATE
 from app.shared.deps.http_client import http_client
@@ -116,7 +114,7 @@ def outbox_job(
         async def wrapper(
             event_id: int, *args: P.args, **kwargs: P.kwargs
         ) -> Optional[R]:
-            
+
             from app.modules.outbox.service import OutBoxService
 
             async with SessionProd() as session, http_client() as client:

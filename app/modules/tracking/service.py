@@ -41,6 +41,6 @@ class TrackingService(BaseService):
 
     async def get_by_id(self, id: int) -> DocumentTrackingModel | None:
         return await self.repo.get_by_id(id)
-    
+
     async def get_by_tracking_code(self, code: str) -> DocumentTrackingModel | None:
         return await self.repo.get_by_tracking_code(code)

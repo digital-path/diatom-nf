@@ -37,7 +37,6 @@ class XMLImportRepository(BaseRepository[XMLImportModel]):
             codigo_fornecedor=xml_import.codigo_fornecedor,
         )
 
-
         self.session.add(model)
         await self.session.flush()
         return model

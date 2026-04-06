@@ -1,10 +1,16 @@
 from app.core.integrations.x3 import X3HttpClient
 from app.modules.xml_import.integrations.x3.http.client import (
-    get_order_by_bps_num, request_get_order_by_cnpj_fornecedor)
+    get_order_by_bps_num,
+    request_get_order_by_cnpj_fornecedor,
+)
 from app.modules.xml_import.integrations.x3.http.urls import (
-    mount_cnpj_fornecedor_url, mount_pohnum_url)
+    mount_cnpj_fornecedor_url,
+    mount_pohnum_url,
+)
 from app.modules.xml_import.integrations.x3.parser import (
-    parser_x3_to_bpsnum, parser_x3_to_product)
+    parser_x3_to_bpsnum,
+    parser_x3_to_product,
+)
 
 
 async def get_order_by_cnpj_fornecedor(

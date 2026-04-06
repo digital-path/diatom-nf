@@ -1,6 +1,6 @@
-from pydantic import BaseModel
-
 from xml.etree import ElementTree as ET
+
+from pydantic import BaseModel
 
 
 class Pedidos(BaseModel):

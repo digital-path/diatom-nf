@@ -10,6 +10,7 @@ from app.db.base import Base
 
 if TYPE_CHECKING:
     from app.modules.purchase_order.model import PurchaseOrderModel
+    from app.modules.reception.model import ReceptionModel
     from app.modules.xml_import.model import XMLImportModel
 
 
@@ -64,9 +65,16 @@ class DocumentTrackingModel:
         uselist=False,
         init=False,
     )
-    
+
     purchase_order: Mapped[PurchaseOrderModel | None] = relationship(
         "PurchaseOrderModel",
+        back_populates="tracking",
+        uselist=False,
+        init=False,
+    )
+
+    reception: Mapped[list[ReceptionModel]] = relationship(
+        "ReceptionModel",
         back_populates="tracking",
         uselist=False,
         init=False,

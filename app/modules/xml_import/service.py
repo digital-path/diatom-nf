@@ -1,16 +1,17 @@
 import asyncio
 import re
-from typing import Mapping
 import unicodedata
 from decimal import ROUND_HALF_UP, Decimal
-from app.core.logging import logger
+from typing import Mapping
 
 from dateutil.parser import parse
 from rapidfuzz.fuzz import token_set_ratio
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.enums.pedido import TipoPedido
 from app.core.integrations.x3 import X3HttpClient
+from app.core.logging import logger
 from app.core.types.types import SupplierType
 from app.modules.xml_import.handlers.factory import XMLHandlerFactory
 from app.modules.xml_import.integrations.parser import parser_suppliers_name_response
@@ -21,7 +22,6 @@ from app.modules.xml_import.model import XMLImportItems, XMLImportModel
 from app.modules.xml_import.repository import XMLImportRepository
 from app.modules.xml_import.schemas.nfe_55_schema import NFeSchema
 from app.shared.services.base import BaseService
-from app.core.config import settings
 
 
 class XMLImportService(BaseService):

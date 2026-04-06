@@ -15,4 +15,3 @@ async def get_order_by_bps_num(client: X3HttpClient, url: str) -> dict:
 async def request_get_order_by_cnpj_fornecedor(client: X3HttpClient, url: str) -> dict:
     response = await client.get(url)
     return response.json()
-

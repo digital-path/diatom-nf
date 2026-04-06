@@ -2,7 +2,6 @@ from datetime import date, datetime
 from decimal import Decimal
 
 
-
 def format_date(value: datetime | date | None) -> str:
     if value is None:
         return ""

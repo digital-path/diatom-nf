@@ -99,7 +99,8 @@ class NFe55(BaseXMLHandler):
             ),
             "cnpj_destinatario": get_text(
                 '//*[local-name()="dest"]/*[local-name()="CNPJ"]'
-            ) or get_text('//*[local-name()="dest"]/*[local-name()="CPF"]'),
+            )
+            or get_text('//*[local-name()="dest"]/*[local-name()="CPF"]'),
             "razao_social_destinatario": get_text(
                 '//*[local-name()="dest"]/*[local-name()="xNome"]'
             ),

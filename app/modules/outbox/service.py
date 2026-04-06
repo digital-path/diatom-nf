@@ -5,8 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.integrations.x3 import X3HttpClient
 from app.modules.outbox.model import OutBoxEventModel
 from app.modules.outbox.repository import OutBoxEventRepository
-from app.modules.outbox.schemas.db_schema import (OutboxEventCreate,
-                                                  OutboxEventRead)
+from app.modules.outbox.schemas.db_schema import OutboxEventCreate, OutboxEventRead
 from app.shared.constants import OLDER_THAN_SECONDS
 from app.shared.util import default_utc_now
 

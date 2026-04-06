@@ -37,6 +37,7 @@ class TrackingRepository(BaseRepository):
                 .selectinload(XMLImportModel.items)
                 .selectinload(XMLImportItems.match_result),
                 selectinload(DocumentTrackingModel.purchase_order),
+                selectinload(DocumentTrackingModel.reception),
             )
         )
 

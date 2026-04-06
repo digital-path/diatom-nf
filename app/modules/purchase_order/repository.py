@@ -1,10 +1,10 @@
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.modules.purchase_order.model import PurchaseOrderModel
 from app.shared.repositories.repository import BaseRepository
 
-from sqlalchemy.ext.asyncio import AsyncSession
 
-
-class PurchaseOrderRepository(BaseRepository):
+class PurchaseOrderRepository(BaseRepository[PurchaseOrderModel]):
     def __init__(self, session: AsyncSession):
         super().__init__(session, PurchaseOrderModel)
 

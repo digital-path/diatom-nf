@@ -13,5 +13,6 @@ def mount_supplier_url(cnpj: str) -> str:
 def mount_cnpj_fornecedor_url(cnpj_fornecedor: str, qtd_items: int = 50) -> str:
     return f"{settings.x3_base_url}/YVSPYT2?representation=YVSPYT2.$query&key=lt&where=XQBPACRN eq '{quote(cnpj_fornecedor)}'&count={qtd_items}"
 
+
 def mount_pohnum_url(pohnum: str, qtd_items: int = 50) -> str:
     return f"{settings.x3_base_url}/YVSPYT5?representation=YVSPYT5.$query&key=lt&where=POHNUM eq '{quote(pohnum)}'&count={qtd_items}"

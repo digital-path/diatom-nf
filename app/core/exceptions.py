@@ -1,8 +1,11 @@
 from fastapi import FastAPI
 
 from app.modules.xml_import.exceptions.exceptions_handler import (
-    SupplierNotFoundException, XMLInvalidException,
-    suppplier_not_found_exception_handler, xml_invalid_exception_handler)
+    SupplierNotFoundException,
+    XMLInvalidException,
+    suppplier_not_found_exception_handler,
+    xml_invalid_exception_handler,
+)
 
 
 def register_exception_handlers(app: FastAPI):

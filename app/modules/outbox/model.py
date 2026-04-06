@@ -19,6 +19,7 @@ class OutboxStatus(str, Enum):
     FAILED = "FAILED"
     ABANDONED = "ABANDONED"
 
+
 @Base.mapped_as_dataclass
 class OutBoxEventModel:
     __tablename__ = "outbox_events"

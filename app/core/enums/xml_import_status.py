@@ -8,12 +8,14 @@ class XMLStatus(StrEnum):
     REJEITADO = "rejeitado"
     PROCESSANDO = "processando"
 
+
 class ERPStatus(StrEnum):
     DIVERGENCIA_VALOR = "divergencia_valor"
     DIVERGENCIA_QUANTIDADE = "divergencia_quantidade"
     SEM_DIVERGENCIA = "sem_divergencia"
     DIVERGENCIA_MULTIPLA = "divergencia_multipla"
-    
+
+
 class TipoAcao(StrEnum):
     ACCEPT = "accept"
     REJECT = "reject"
