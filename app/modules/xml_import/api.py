@@ -8,6 +8,7 @@ from app.core.integrations.x3 import X3HttpClient
 from app.core.logging import logger
 from app.modules.outbox.schemas.db_schema import OutboxEventCreate, OutBoxPayload
 from app.modules.outbox.service import OutBoxService
+from app.modules.tracking.schemas.domain import ValidacaoResponseSchema
 from app.modules.tracking.schemas.respost import RecebidosRespostListSchema
 from app.modules.tracking.service import TrackingService
 from app.modules.xml_import.deps import file_extract
@@ -16,6 +17,8 @@ from app.modules.xml_import.exceptions.exceptions import (
     XmlAlreadyExistsException,
     XMLInvalidException,
 )
+from app.modules.xml_import.integrations.x3.http.query import get_order_by_order_number
+from app.modules.xml_import.mapper import map_validacao_response
 from app.modules.xml_import.schemas.nfe_55_schema import ActionRequest, NFeSchema
 from app.modules.xml_import.schemas.response_schema import ResponseSchema
 from app.modules.xml_import.service import XMLImportService
@@ -98,75 +101,19 @@ async def import_xml(
         }
 
 
-@router.get("/validacao/{xml_id}")
+@router.get("/validacao/{xml_id}", response_model=ValidacaoResponseSchema)
 async def validacao(
     xml_id: int,
     session: AsyncSession = Depends(get_session),
     x3_client: X3HttpClient = Depends(get_x3_client),
 ):
-    tracking_service = TrackingService(session, x3_client)
-    tracking_model = await tracking_service.get_by_id(xml_id)
+    service = TrackingService(session, x3_client)
+    tracking = await service.get_by_id(xml_id)
 
-    if not tracking_model or not tracking_model.xml_import:
+    if not tracking or not tracking.xml_import:
         return {"type": "not_found"}
 
-    xml_import = tracking_model.xml_import
-    purchase_order = tracking_model.purchase_order
-
-    # 🔹 Itens do XML (sempre existem)
-    items = [
-        {
-            "codigo": item.product_code,
-            "descricao": item.product_description,
-            "quantidade": item.quantity,
-            "valorUnitario": item.unit_price,
-        }
-        for item in xml_import.items
-    ]
-
-
-    # 🔹 Itens do ERP (só quando existir match)
-    items_match = []
-    for item in xml_import.items:
-        match = item.match_result
-
-        if not match:
-            continue  # 👈 ignora item sem match
-
-        items_match.append(
-            {
-                "codigo": item.product_code,
-                "descricao": getattr(match, "nome", None),
-                "quantidade": getattr(match, "quantidade", None),
-                "valorUnitario": getattr(match, "valor_unitario", None),
-                "status": match.status.value if match.status else None,
-            }
-        )
-    has_order = hasattr(purchase_order, "order")
-    has_pedido = bool(has_order)
-    breakpoint()
-
-    return {
-        "xml": {
-            "numero": tracking_model.tracking_code,
-            "serie": xml_import.serie_nfe,
-            "dataEmissao": xml_import.created_at.strftime("%d/%m/%Y"),
-            "fornecedor": xml_import.razao_social_emissor,
-            "cnpj": xml_import.cnpj_emissor,
-            "pedidoRef": has_pedido or None,
-            "itens": items,
-        },
-        "erp": {
-            "numero": purchase_order.order if has_pedido else None,
-            "dataCriacao": xml_import.created_at.strftime("%d/%m/%Y"),
-            "recepcao": xml_import.created_at.strftime("%d/%m/%Y"),
-            "status": tracking_model.status,
-            "cliente": xml_import.razao_social_emissor,
-            "vendedor": "Joao Silva",
-            "itens": items_match if has_pedido else [],  # 👈 evita confusão
-        },
-        "found": has_pedido,
-    }
+    return map_validacao_response(tracking)
 
 
 # ---------------
@@ -204,9 +151,12 @@ async def execute_action(
         # Lógica para rejeitar a nota fiscal
         pass
     elif request.action == TipoAcao.SEARCH_MANUAL:
-        # Lógica para marcar a nota fiscal como pendente
-        pass
+        tracking_model = await tracking_service.get_by_tracking_code(
+            code=request.numero_nota_fiscal
+        )
+        order = await get_order_by_order_number(request.numero_pedido, x3_client)
+        if order:
+            result =tracking_model.xml_import.codigo_fornecedor == order[0]["codigo_fornecedor"]
+            
 
     await session.commit()
-
-

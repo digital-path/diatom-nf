@@ -537,19 +537,19 @@ function renderAction(validationResult) {
       '</div>';
   }
 
-  container.innerHTML =
-    '<div class="action-card fade-in">' +
-    '<div class="action-header">' +
-    '<i class="fas fa-bolt"></i>' +
-    '<h2>Próximas Ações do Sistema</h2>' +
-    '</div>' +
-    '<div class="action-body">' +
-    '<div class="action-steps">' +
-    stepsHtml +
-    '</div>' +
-    alertHtml +
-    '</div>' +
-    '</div>';
+  // container.innerHTML =
+  //   '<div class="action-card fade-in">' +
+  //   '<div class="action-header">' +
+  //   '<i class="fas fa-bolt"></i>' +
+  //   '<h2>Próximas Ações do Sistema</h2>' +
+  //   '</div>' +
+  //   '<div class="action-body">' +
+  //   '<div class="action-steps">' +
+  //   stepsHtml +
+  //   '</div>' +
+  //   alertHtml +
+  //   '</div>' +
+  //   '</div>';
 }
 
 function renderUserActions(validationResult) {

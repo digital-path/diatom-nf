@@ -10,6 +10,7 @@ class XMLStatus(StrEnum):
 
 
 class ERPStatus(StrEnum):
+    PROCESSADO = "processado"
     DIVERGENCIA_VALOR = "divergencia_valor"
     DIVERGENCIA_QUANTIDADE = "divergencia_quantidade"
     SEM_DIVERGENCIA = "sem_divergencia"

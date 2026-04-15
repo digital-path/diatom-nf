@@ -5,3 +5,6 @@ class OutboxEventType(StrEnum):
     FIND_PURCHASE_ORDER = "find_purchase_order"
     RECEIPT_CREATED = "receipt_created"
     BILLING_CREATED = "billing_created"
+    ORDER_CREATED = "order_created"
+    CREATED_PRODUCT = "create_product"
+    

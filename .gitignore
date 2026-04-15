@@ -67,9 +67,12 @@ coverage.xml
 .pytest_cache/
 cover/
 
+produtos/
 # Translations
 *.mo
 *.pot
+
+*.xml
 
 # Django stuff:
 *.log

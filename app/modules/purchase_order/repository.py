@@ -1,6 +1,8 @@
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.purchase_order.model import PurchaseOrderModel
+from app.modules.xml_import.model import ItemMatchResult, XMLImportItems
 from app.shared.repositories.repository import BaseRepository
 
 
@@ -17,3 +19,36 @@ class PurchaseOrderRepository(BaseRepository[PurchaseOrderModel]):
         self.session.add(purchase_order)
         await self.session.flush()
         return purchase_order
+
+    async def update_lines(self, xml_import_id: int, linhas_erp: list[dict]) -> int:
+        subquery = select(XMLImportItems.id).where(
+            XMLImportItems.xml_import_id == xml_import_id
+        )
+
+        total_atualizados = 0
+
+        for linha in linhas_erp:
+            stmt = (
+                update(ItemMatchResult)
+                .where(ItemMatchResult.item_referencia == int(linha["ITMREF"]))
+                .where(ItemMatchResult.item_id.in_(subquery))
+                .values(
+                    linha=linha["NUM"],
+                    item_referencia=linha["ITMREF"],
+                    codigo_fiscal=linha["XQCFOP"],
+                    origem_icms=linha["XQORIGEMICMS"],
+                    codigo_tributario_icms=linha["XQCSTICMS"],
+                    codigo_tributario_ipi=linha["XQCSTIPI"],
+                    codigo_tributario_pis=linha["XQCSTPIS"],
+                    codigo_tributario_cofins=linha["XQCSTCOF"],
+                )
+            )
+
+            result = await self.session.execute(stmt)
+
+            # 👇 soma quantas linhas foram afetadas
+            if result.rowcount:
+                total_atualizados += result.rowcount
+
+        print(total_atualizados)
+        return total_atualizados

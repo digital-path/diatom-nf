@@ -45,6 +45,7 @@ def parser_x3_to_product(
             "valor_unitario": d.get("GROPRI"),
             "codigo_fiscal": d.get("XQCFOP"),
             "codigo_tributario": d.get("XQCSTICMS"),
+            'codigo_fornecedor': d.get('BPSNUM'),
         }
         for d in data
     ]

@@ -40,7 +40,7 @@ class ReceptionModel:
 
     tracking: Mapped["DocumentTrackingModel"] = relationship(
         "DocumentTrackingModel",
-        back_populates="receptions",
+        back_populates="reception",
         uselist=False,
         init=False,
     )

@@ -216,6 +216,7 @@ class ItemMatchResult:
         String(4),
         nullable=True,
         comment="CST/CSOSN do ICMS do item. Campo X3: XQCSTICMS.",
+        init=False,
     )
 
     codigo_tributario_ipi: Mapped[str | None] = mapped_column(
@@ -243,6 +244,7 @@ class ItemMatchResult:
         Integer,
         nullable=True,
         comment="Número da linha do pedido/nota no X3. Ex.: POPLIN = 1000, 2000, 3000...",
+        init=False,
     )
 
     item_referencia: Mapped[int | None] = mapped_column(
@@ -273,3 +275,24 @@ class ItemMatchResult:
         comment="Data de atualização",
         init=False,
     )
+
+    @classmethod
+    def from_create_item(
+        cls,
+        nome: str,
+        quantidade: Decimal,
+        valor_unitario: Decimal,
+        codigo_fiscal: str,
+        xml_import_item_id: int,
+        item_referencia: str,
+        status: ERPStatus
+    ):
+        return cls(
+            nome=nome,
+            quantidade=quantidade,
+            valor_unitario=valor_unitario,
+            codigo_fiscal=codigo_fiscal,
+            item_id=xml_import_item_id,
+            item_referencia=item_referencia,
+            status=status
+        )
