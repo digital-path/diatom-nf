@@ -1,4 +1,5 @@
 import asyncio
+from time import sleep
 
 from app.core.enums.fiscal_status import FiscalDocumentStatus
 from app.core.enums.pedido import TipoPedido
@@ -7,6 +8,7 @@ from app.core.logging import logger
 from app.modules.outbox.decorators import OutboxContext, outbox_job
 from app.modules.outbox.schemas.db_schema import OutboxEventCreate, OutBoxPayload
 from app.modules.purchase_order.service import PurchaseOrderService
+from app.modules.reception.integrations.x3.parser import extrair_messages_x3
 from app.modules.reception.service import ReceptionService
 from app.modules.xml_import.integrations.x3.http.query import (
     get_order_by_cnpj_fornecedor,
@@ -155,46 +157,73 @@ async def receipt_created(event: OutboxContext) -> None:
     logger.info(f"A função receipt_created foi chamada para o evento {event.event.id}")
     session = event.session
     client = event.x3_client
+    
+    tracking_model = event.tracking_model
+    
+    order = tracking_model.purchase_order.order
 
     xml_import_service = XMLImportService(session=session, client=client)
     reception_service = ReceptionService(session=session, client=client)
+    
+    
+    logger.info("Buscando a Recepção")
+    pthnum = None
+    reception = None
+    
+    for _ in range(10):
+    
+        reception = await reception_service.get_by_pohnum(
+            pohnum=order
+        )
+        if reception:
+            logger.info("Recepção encontrada")
+            break
+        
+        
+        
+        logger.info("Criando o objeto xml")
+        xml_object = build_ypth_from_purchase_orders(
+            items=event.tracking_model.xml_import.items,
+            xml_import=event.tracking_model.xml_import,
+            purchase_order=event.tracking_model.purchase_order,
+        )
+        xml = map_purchase_order_to_x3_xml(xml_object, public_name="YPTH")
+        logger.info("Enviando o xml para a X3")
+        x3_response = await xml_import_service.create_receipt_in_x3(xml)
+        write_log(xml, x3_response.text)
+        logger.debug("Salvando o xml da resposta da X3")
+        pthnum = extrair_pthnum_e_impostos_por_poplin(x3_response.text)
+        if not pthnum:
+            erros = extrair_messages_x3(x3_response.text)
+            logger.error(f"Erro ao criar a Recepção: {erros}")
+            sleep(5)
+            continue
+        row_update = await xml_import_service.update_lines(
+            invoice_id=event.tracking_model.xml_import.id,
+            lines=pthnum["linhas"],
+        )
+        logger.info(f"Linhas atualizadas: {row_update}")
 
-    logger.info("Criando o objeto xml")
-    xml_object = build_ypth_from_purchase_orders(
-        items=event.tracking_model.xml_import.items,
-        xml_import=event.tracking_model.xml_import,
-        purchase_order=event.tracking_model.purchase_order,
-    )
-    xml = map_purchase_order_to_x3_xml(xml_object, public_name="YPTH")
-    logger.info("Enviando o xml para a X3")
-    x3_response = await xml_import_service.create_receipt_in_x3(xml)
-    write_log(xml, x3_response.text)
-    logger.debug("Salvando o xml da resposta da X3")
-    pthnum = extrair_pthnum_e_impostos_por_poplin(x3_response.text)
-    if not pthnum:
-        logger.error("Nao foi possivel extrair o PTHNUM da resposta da X3")
-        raise Exception(
-            "Nao foi possivel extrair o PTHNUM"
-        )  # TODO criar exception customizada
-    row_update = await xml_import_service.update_lines(
-        invoice_id=event.tracking_model.xml_import.id,
-        lines=pthnum["linhas"],
-    )
-    logger.info(f"Linhas atualizadas: {row_update}")
+        await reception_service.create_reception(
+            tracking_id=event.tracking_model.id, reception_code=pthnum["pthnum"]
+        )
 
-    await reception_service.create_reception(
-        tracking_id=event.tracking_model.id, reception_code=pthnum["pthnum"]
-    )
+        # await xml_import_service.update_invoice_nfe_codigo_recepcao(
+        #     invoice_id=event.fiscal_tracking_model.invoice.id,
+        #     codigo_recepcao=pthnum["pthnum"],
+        # )
+        logger.info(f"PTHNUM atualizado: {pthnum['pthnum']}")
+        
+        if pthnum:
+            logger.info("Recepção criada")
+            break
 
-    # await xml_import_service.update_invoice_nfe_codigo_recepcao(
-    #     invoice_id=event.fiscal_tracking_model.invoice.id,
-    #     codigo_recepcao=pthnum["pthnum"],
-    # )
-    logger.info(f"PTHNUM atualizado: {pthnum['pthnum']}")
-
-    if not pthnum:
-        logger.error("Nao foi possivel extrair o PTHNUM da resposta da X3")
-        raise Exception("Nao foi possivel extrair o PTHNUM")
+    # if not pthnum:
+    #     logger.error("Nao foi possivel extrair o PTHNUM da resposta da X3")
+    #     raise Exception("Nao foi possivel extrair o PTHNUM")
+    
+    if not pthnum and not reception:
+        raise Exception("Nao foi possivel criar a Recepcao")
 
     event.tracking_model.status = FiscalDocumentStatus.RECEPTION_DONE
 
