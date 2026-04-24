@@ -8,23 +8,21 @@ from app.modules.purchase_order.schemas.x3 import ProductX3Schema
 from app.modules.xml_import.model import XMLImportItems
 
 
-def mount_xml(product_name: ProductX3Schema, is_fraction: bool) -> str:    
-    xml_data = f"""
-    <PARAM>
-    <FLD NAME="TCLCOD">{product_name.registro_material}</FLD>
-    <FLD NAME="DES1AXX">{product_name.descricao}</FLD>
-    <FLD NAME="ACCCOD">{product_name.codigo_conta}</FLD>
-    <FLD NAME="PLMITMREF">{product_name.item_referencia}</FLD>
-    <FLD NAME="XQOICMSC">{product_name.icms_st}</FLD>
-    {'<FLD NAME="STU">KG</FLD>' if is_fraction else ""}
-    {'<FLD NAME="PUU">KG</FLD>' if is_fraction else ""}
-    {'<FLD NAME="SAU">KG</FLD>' if is_fraction else ""}
-    {'<FLD NAME="SSU">KG</FLD>' if is_fraction else ""}
-    {'<FLD NAME="EEU">KG</FLD>' if is_fraction else ""}
-    </PARAM>    
-    """
+def mount_xml(product_name: ProductX3Schema, tipo_produto: str) -> str:
+    param = Element("PARAM")
+    SubElement(param, "FLD", NAME="TCLCOD").text = product_name.registro_material
+    SubElement(param, "FLD", NAME="DES1AXX").text = product_name.descricao
+    SubElement(param, "FLD", NAME="ACCCOD").text = product_name.codigo_conta
+    SubElement(param, "FLD", NAME="PLMITMREF").text = product_name.item_referencia
+    SubElement(param, "FLD", NAME="XQOICMSC").text = product_name.icms_st
+    SubElement(param, "FLD", NAME="STU").text = tipo_produto
+    SubElement(param, "FLD", NAME="PUU").text = tipo_produto
+    SubElement(param, "FLD", NAME="SAU").text = tipo_produto
+    SubElement(param, "FLD", NAME="SSU").text = tipo_produto
+    SubElement(param, "FLD", NAME="EEU").text = tipo_produto
 
-    return xml_data
+    return tostring(param, encoding="utf-8", xml_declaration=False).decode()
+
 
 
 def build_ypoh_object_xml(
@@ -48,10 +46,8 @@ def build_ypoh_object_xml(
 
     for idx, line in enumerate(lines, start=1):
         lin = SubElement(tab, "LIN", NUM=str(idx))
-        
-        
-        try:
 
+        try:
             quantidade = line.match_result.quantidade
             if isinstance(quantidade, Decimal):
                 quantidade = f"{quantidade:.2f}"
@@ -144,17 +140,9 @@ def build_ypih_from_invoice(
     return tostring(param, encoding="utf-8", xml_declaration=False).decode()
 
 
-def product_to_x3_param_xml(
-    product_name: ProductX3Schema, is_fraction: bool = False
-) -> str:
-    xml_paramns = mount_xml(product_name, is_fraction=is_fraction)
+def product_to_x3_param_xml(product_name: ProductX3Schema, tipo_produto: str) -> str:
+    xml_paramns = mount_xml(product_name, tipo_produto=tipo_produto)
     return create_xml_envelope(
         data_xml=xml_paramns,
         public_name="YITM",
     )
-
-
-
-
-
-

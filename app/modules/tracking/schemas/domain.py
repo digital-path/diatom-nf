@@ -1,6 +1,11 @@
-from typing import List, Optional
-from pydantic import BaseModel
+from typing import Annotated, List, Optional
+from pydantic import AfterValidator, BaseModel
 
+
+def format_ref(value):
+    if isinstance(value, bool):
+        return "Sim" if value else "Não"
+    return value
 
 class XMLItemSchema(BaseModel):
     codigo: str
@@ -23,7 +28,7 @@ class XMLSchema(BaseModel):
     dataEmissao: str
     fornecedor: Optional[str]
     cnpj: Optional[str]
-    pedidoRef: Optional[bool]
+    pedidoRef: Annotated[Optional[bool|str], AfterValidator(format_ref)]
     itens: List[XMLItemSchema]
 
 
@@ -35,6 +40,7 @@ class ERPSchema(BaseModel):
     cliente: Optional[str]
     vendedor: Optional[str]
     itens: List[ERPItemSchema]
+    numero_recepcao: Optional[str]
 
 
 class ValidacaoResponseSchema(BaseModel):

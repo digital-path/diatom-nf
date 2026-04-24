@@ -15,6 +15,7 @@ from app.modules.purchase_order.integrations.x3.parser import (
     get_itmref_from_soap,
     parse_products_response,
 )
+from app.modules.purchase_order.integrations.x3.units.normalizer import normalize_unit
 from app.modules.purchase_order.integrations.x3.urls import mount_product_url
 from app.modules.purchase_order.model import PurchaseOrderModel
 from app.modules.purchase_order.repository import PurchaseOrderRepository
@@ -38,18 +39,20 @@ class PurchaseOrderService(BaseService):
         self.repo = PurchaseOrderRepository(session)
 
     async def save_purchase_order(
-        self, purchase_order_data: str, tracking_id: int
+        self, purchase_order_data: str, tracking_id: int, was_created: bool = False
     ) -> PurchaseOrderModel:
         return await self.repo.create(
-            purchase_order_data=purchase_order_data, tracking_id=tracking_id
+            purchase_order_data=purchase_order_data, tracking_id=tracking_id, was_created=was_created
         )
 
     async def create_product(self, product: ProductRow) -> ProductCreate:
         logger.info(f"Criando produto {product.name}")
-
+        normalized_unit = normalize_unit(product.unidade, context={"descricao": product.name})
+        logger.info(f"Unidade: {product.name} normalizada: {normalized_unit}")
         result = await create_product(
-            product.name, x3_client=self.client, is_fraction=is_fracao(product.quantity)
+            product.name, x3_client=self.client, tipo_produto=normalized_unit
         )
+        
         _product = get_itmref_from_soap(result.text, product.name)
         return ProductCreate(**_product, quantity=product.quantity)
 

@@ -1,0 +1,32 @@
+from __future__ import annotations
+from typing import TYPE_CHECKING
+
+
+from sqlalchemy import DateTime, func
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.db.base import Base
+
+if TYPE_CHECKING:
+    from app.shared.models.tracking import DocumentTrackingModel
+
+
+@Base.mapped_as_dataclass
+class BillingModel:
+    __tablename__ = "billing"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True, init=False)
+    tracking_id: Mapped[int] = mapped_column(nullable=False, unique=True)
+    created_at: Mapped[str] = mapped_column(
+        DateTime,
+        nullable=False,
+        server_default=func.now(),
+        comment="Data de criação",
+        init=False,
+    )
+    tracking: Mapped["DocumentTrackingModel"] = relationship(
+        back_populates="billing", uselist=False, init=False
+    )
+
+    def __repr__(self):
+        return f"BillingModel(id={self.id}, tracking_id={self.tracking_id}, created_at={self.created_at})"

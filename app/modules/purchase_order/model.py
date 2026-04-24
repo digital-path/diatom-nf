@@ -26,6 +26,13 @@ class PurchaseOrderModel:
         doc="Número do pedido de compra. POHNUM",
     )
 
+    was_created: Mapped[bool] = mapped_column(
+        nullable=False,
+        default=False,
+        comment="Indica se o pedido de compra foi criado no X3",
+        doc="Indica se o pedido de compra foi criado no X3",
+    )
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime, server_default=func.now(), nullable=False, init=False
     )

@@ -65,8 +65,8 @@ async def find_purchase_order(event: OutboxContext) -> None:
         results = await matcher.match_itens(resultado)
         xml_import_model.status = XMLStatus.VALIDADO
 
-        await purchase_order_service.create_purchase_order(
-            purchase_order_data=order, tracking_id=tracking_model.id
+        await purchase_order_service.save_purchase_order(
+            purchase_order_data=order, tracking_id=tracking_model.id, was_created=False
         )
         for result in results:
             match_found = False
@@ -107,14 +107,14 @@ async def find_purchase_order(event: OutboxContext) -> None:
                     quantidade=result["quantidade"],
                     valor_unitario=result["valor_unitario"],
                     codigo_fiscal=result["codigo_fiscal"],
-                    codigo_tributario_icms=result["codigo_tributario"],
-                    linha=result["linha"],
                     item_referencia=result["item_referencia"],
-                    status=status[0],
                 )
+                match_result_model.status = status[0]
+                match_result_model.codigo_tributario_icms = result["codigo_tributario"]
+                match_result_model.linha = int(result["linha"] / 1000)  # 1000 = 1 linha
 
                 session.add(match_result_model)
-                break
+
             send_reception_event = OutboxEventCreate(
                 aggregate_type="tracking_model",
                 aggregate_id=event.tracking_model.id,
@@ -157,30 +157,33 @@ async def receipt_created(event: OutboxContext) -> None:
     logger.info(f"A função receipt_created foi chamada para o evento {event.event.id}")
     session = event.session
     client = event.x3_client
-    
+
+    evento = event.event
+
     tracking_model = event.tracking_model
-    
+
     order = tracking_model.purchase_order.order
 
     xml_import_service = XMLImportService(session=session, client=client)
     reception_service = ReceptionService(session=session, client=client)
-    
-    
+
+    xml_import_model = await xml_import_service.find_outbox_by_id(
+        id=evento.aggregate_id
+    )
+
     logger.info("Buscando a Recepção")
     pthnum = None
     reception = None
-    
-    for _ in range(10):
-    
-        reception = await reception_service.get_by_pohnum(
-            pohnum=order
-        )
+
+    for _ in range(50):
+        reception = await reception_service.get_by_pohnum(pohnum=order)
         if reception:
-            logger.info("Recepção encontrada")
+            logger.success("Recepção encontrada")
+            await reception_service.create_reception(
+                tracking_id=event.tracking_model.id, reception_code=reception.pthnum
+            )
             break
-        
-        
-        
+
         logger.info("Criando o objeto xml")
         xml_object = build_ypth_from_purchase_orders(
             items=event.tracking_model.xml_import.items,
@@ -204,24 +207,11 @@ async def receipt_created(event: OutboxContext) -> None:
         )
         logger.info(f"Linhas atualizadas: {row_update}")
 
-        await reception_service.create_reception(
-            tracking_id=event.tracking_model.id, reception_code=pthnum["pthnum"]
-        )
-
-        # await xml_import_service.update_invoice_nfe_codigo_recepcao(
-        #     invoice_id=event.fiscal_tracking_model.invoice.id,
-        #     codigo_recepcao=pthnum["pthnum"],
-        # )
         logger.info(f"PTHNUM atualizado: {pthnum['pthnum']}")
-        
+
         if pthnum:
             logger.info("Recepção criada")
-            break
 
-    # if not pthnum:
-    #     logger.error("Nao foi possivel extrair o PTHNUM da resposta da X3")
-    #     raise Exception("Nao foi possivel extrair o PTHNUM")
-    
     if not pthnum and not reception:
         raise Exception("Nao foi possivel criar a Recepcao")
 
@@ -267,6 +257,7 @@ async def process_item(
                 product_row = ProductRow(
                     name=item.product_description,
                     quantity=item.quantity,
+                    unidade=item.unit,
                 )
                 product = await purchase_order_service.create_product(product_row)
 
@@ -321,6 +312,9 @@ async def create_product(event: OutboxContext) -> None:
             quotation_number=event.tracking_model.tracking_code,
         ),
     )
+    event.tracking_model.status = FiscalDocumentStatus.PRODUCT_CREATE
+
+    session.add(event.tracking_model)
     await event.outbox_service.create(send_reception_event)
 
 
@@ -342,7 +336,7 @@ async def order_created(event: OutboxContext) -> None:
         items, xml_import_model.codigo_fornecedor
     )
     await purchase_order_service.save_purchase_order(
-        purchase_order_data=order, tracking_id=tracking_model.id
+        purchase_order_data=order, tracking_id=tracking_model.id, was_created=True
     )
     await purchase_order_service.update_lines(
         tracking_id=tracking_model.id, lines=itens
@@ -352,10 +346,21 @@ async def order_created(event: OutboxContext) -> None:
         aggregate_id=event.tracking_model.id,
         enqued_by="order_created",
         tracking_id=event.tracking_model.id,
-        event_type=OutboxEventType.BILLING_CREATED,
+        event_type=OutboxEventType.RECEIPT_CREATED,
         payload=OutBoxPayload(
             quotation_id=event.tracking_model.id,
             quotation_number=event.tracking_model.tracking_code,
         ),
     )
+    event.tracking_model.status = FiscalDocumentStatus.ORDER_CREATED
+
+    xml_import_model.status = XMLStatus.VALIDADO
+
+    session.add(event.tracking_model)
     await event.outbox_service.create(send_reception_event)
+
+
+@outbox_job(backoff_seconds=backoff_seconds)
+async def billing_created(event: OutboxContext) -> None:
+    evento = event.event
+    logger.info(f"A função billing_created foi chamada para o evento {evento.id}")

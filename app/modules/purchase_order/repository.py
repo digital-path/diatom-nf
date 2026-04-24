@@ -11,10 +11,10 @@ class PurchaseOrderRepository(BaseRepository[PurchaseOrderModel]):
         super().__init__(session, PurchaseOrderModel)
 
     async def create(
-        self, purchase_order_data: str, tracking_id: int
+        self, purchase_order_data: str, tracking_id: int, was_created: bool = False
     ) -> PurchaseOrderModel:
         purchase_order = PurchaseOrderModel(
-            order=purchase_order_data, tracking_id=tracking_id
+            order=purchase_order_data, tracking_id=tracking_id, was_created=was_created
         )
         self.session.add(purchase_order)
         await self.session.flush()

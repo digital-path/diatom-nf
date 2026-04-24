@@ -218,8 +218,8 @@ function renderXmlData(xml) {
     '<span class="info-value">' + (xml.dataEmissao || 'N/A') + '</span>' +
     '</div>' +
     '<div class="info-item">' +
-    '<span class="info-label">Pedido Referência</span>' +
-    '<span class="info-value highlight">' + (xml.pedidoRef || 'N/A') + '</span>' +
+    '<span class="info-label">Pedido Criado</span>' +
+    '<span class="info-value highlight">' + (xml.pedidoRef) + '</span>' +
     '</div>' +
     '<div class="info-item full-width">' +
     '<span class="info-label">Fornecedor</span>' +
@@ -260,7 +260,7 @@ function renderErpData(erp, found) {
     '</div>' +
     '<div class="info-item">' +
     '<span class="info-label">Número Recepção</span>' +
-    '<span class="info-value highlight">' + (erp.recepcao || 'N/A') + '</span>' +
+    '<span class="info-value highlight">' + (erp.numero_recepcao || 'N/A') + '</span>' +
     '</div>' +
     '<div class="info-item">' +
     '<span class="info-label">Data Criação</span>' +
@@ -270,10 +270,7 @@ function renderErpData(erp, found) {
     '<span class="info-label">Status</span>' +
     '<span class="info-value">' + (erp.status || 'N/A') + '</span>' +
     '</div>' +
-    '<div class="info-item">' +
-    '<span class="info-label">Vendedor</span>' +
-    '<span class="info-value">' + (erp.vendedor || 'N/A') + '</span>' +
-    '</div>' +
+    
     '<div class="info-item full-width">' +
     '<span class="info-label">Cliente</span>' +
     '<span class="info-value">' + (erp.cliente || 'N/A') + '</span>' +
@@ -726,18 +723,17 @@ function loadValidationData(data) {
   renderTotals(data.xml, data.erp, data.found);
   renderAction(validationResult);
 
-  // Verificar se o status é automático
-  // Status automáticos (de RECEPTION_PENDING para baixo) não requerem ação do usuário
+
   var userActionsSection = document.getElementById('userActionsSection');
-  if (currentStatus && isAutomaticStatus(currentStatus)) {
-    // Esconder seção "Ação Requerida" para status automáticos
-    userActionsSection.classList.add('hidden');
-    userActionsSection.classList.remove('visible');
-  } else {
-    // Mostrar seção "Ação Requerida" para status que requerem intervenção
-    userActionsSection.classList.remove('hidden');
-    renderUserActions(validationResult);
-  }
+  userActionsSection.classList.add('hidden');
+  userActionsSection.classList.remove('visible');
+  // if (currentStatus && isAutomaticStatus(currentStatus)) {
+  //   // Esconder seção "Ação Requerida" para status automáticos
+  // } else {
+  //   // Mostrar seção "Ação Requerida" para status que requerem intervenção
+  //   userActionsSection.classList.remove('hidden');
+  //   renderUserActions(validationResult);
+  // }
 
   // Mostrar conteúdo
   showContent();

@@ -45,6 +45,7 @@ class ProductRow(ProductBase):
         ProductBase -- Schema de produto
     """
     code: str | None = None
+    unidade: str | None = None
 
 
     model_config = ConfigDict(coerce_numbers_to_str=True)

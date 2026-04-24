@@ -38,52 +38,7 @@ async def list(
     session: AsyncSession = Depends(get_session),
     x3_client: X3HttpClient = Depends(get_x3_client),
 ):
-    data = {
-        "xml": {
-            "numero": "NF-2024-001234",
-            "serie": "1",
-            "dataEmissao": "15/03/2024",
-            "fornecedor": "Distribuidora ABC Ltda",
-            "cnpj": "12.345.678/0001-90",
-            "pedidoRef": "PED-2024-5678",
-            "itens": [
-                {
-                    "codigo": "LAMP001",
-                    "descricao": "Lampada LED 12W",
-                    "quantidade": 5,
-                    "valorUnitario": 15.90,
-                },
-                {
-                    "codigo": "CAN002",
-                    "descricao": "Caneta Esferografica Azul",
-                    "quantidade": 4,
-                    "valorUnitario": 2.50,
-                },
-            ],
-        },
-        "erp": {
-            "numero": "PED-2024-5678",
-            "dataCriacao": "10/03/2024",
-            "status": "Aguardando Faturamento",
-            "cliente": "Empresa XYZ S.A.",
-            "vendedor": "Joao Silva",
-            "itens": [
-                {
-                    "codigo": "LAMP001",
-                    "descricao": "Lampada LED 12W",
-                    "quantidade": 5,
-                    "valorUnitario": 15.90,
-                },
-                {
-                    "codigo": "CAN002",
-                    "descricao": "Caneta Esferografica Azul",
-                    "quantidade": 4,
-                    "valorUnitario": 2.50,
-                },
-            ],
-        },
-        "found": True,
-    }
+
     return templates.TemplateResponse(
-        "validacao.html", {"request": request, "xml_id": data}
+        "validacao.html", {"request": request}
     )

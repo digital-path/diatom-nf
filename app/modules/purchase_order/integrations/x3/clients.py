@@ -10,11 +10,12 @@ from app.core.config import settings
 
 
 async def create_product(
-    product_name: str, x3_client: X3HttpClient, is_fraction: bool = False
+    product_name: str, x3_client: X3HttpClient, tipo_produto: str = "KG"
 ) -> httpx.Response:
     product_x3 = ProductX3Schema(descricao=product_name, item_referencia=product_name)
-    payload = product_to_x3_param_xml(product_x3, is_fraction=is_fraction)
-    return await x3_client.post(url=settings.x3_base_send_url, payload=payload)
+    payload = product_to_x3_param_xml(product_x3, tipo_produto=tipo_produto)
+    result =  await x3_client.post(url=settings.x3_base_send_url, payload=payload)
+    return result
 
 
 async def fetch_products(product_name: str, x3_client: X3HttpClient) -> list[dict]:
