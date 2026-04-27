@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.enums.xml_import_status import TipoAcao
 from app.core.integrations.x3 import X3HttpClient
 from app.core.logging import logger
+from app.modules import supplier
 from app.modules.outbox.schemas.db_schema import OutboxEventCreate, OutBoxPayload
 from app.modules.outbox.service import OutBoxService
 from app.modules.tracking.schemas.domain import ValidacaoResponseSchema
@@ -59,12 +60,11 @@ async def import_xml(
         supplier_response = await xml_import_service.fetch_suppliers(
             schema.cnpj_emissor
         )
-        if not supplier_response:
-            raise SupplierNotFoundException(
-                "CNPJ do fornecedor não cadastrado no SAGE(X3)"
-            )
-
         schema.codigo_fornecedor = supplier_response.get("code")
+        if not supplier_response:
+            supplier_response = await xml_import_service.create_supplier(schema.cnpj_emissor)
+            schema.codigo_fornecedor = supplier_response.code
+
 
         success = False
         try:

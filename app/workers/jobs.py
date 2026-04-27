@@ -58,7 +58,10 @@ async def find_purchase_order(event: OutboxContext) -> None:
         xml_import_model.cnpj_emissor, client=client
     )
     tracking_model = event.tracking_model
-    resultado = await matcher.match(xml_import_model, orders)
+    if not orders:
+        resultado = None
+    else:
+        resultado = await matcher.match(xml_import_model, orders)
     if resultado and resultado["tipo"] == TipoPedido.UNICO:
         tracking_model.status = FiscalDocumentStatus.ORDER_FOUND
         order = resultado["pedido"].pedido

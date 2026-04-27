@@ -12,7 +12,10 @@ from app.core.config import settings
 from app.core.enums.pedido import TipoPedido
 from app.core.integrations.x3 import X3HttpClient
 from app.core.logging import logger
+from app.core.soap.envelope import create_xml_envelope
 from app.core.types.types import SupplierType
+from app.modules.supplier.integrations.x3.client import create_supplier
+from app.modules.supplier.integrations.x3.mapper import parse_xml_supplier
 from app.modules.xml_import.handlers.factory import XMLHandlerFactory
 from app.modules.xml_import.integrations.parser import parser_suppliers_name_response
 from app.modules.xml_import.integrations.x3.http.client import fetch_suppliers_client
@@ -21,6 +24,7 @@ from app.modules.xml_import.integrations.x3.http.urls import mount_supplier_url
 from app.modules.xml_import.model import XMLImportItems, XMLImportModel
 from app.modules.xml_import.repository import XMLImportRepository
 from app.modules.xml_import.schemas.nfe_55_schema import NFeSchema
+from app.shared.clients.cnpj_search import search_cnpj
 from app.shared.services.base import BaseService
 
 
@@ -36,10 +40,25 @@ class XMLImportService(BaseService):
     async def create_xml_import(self, xml_import):
         return await self.repo.create(xml_import)
 
+    async def search_cnpj_in_receita(self, cnpj: str) -> dict[str, str]:
+        response = await search_cnpj(cnpj)
+        return response.json()
+
     async def fetch_suppliers(self, cnpj: str) -> type[SupplierType] | None:
         url = mount_supplier_url(cnpj)
         response = await fetch_suppliers_client(self.client, url)
         return parser_suppliers_name_response(response.json())
+
+    async def create_supplier(self, cnpj: str):
+        url_create = settings.x3_base_send_url
+        cnpj_data = await self.search_cnpj_in_receita(cnpj)
+        data_xml = parse_xml_supplier(cnpj_data)
+        xml_complet = create_xml_envelope(
+            data_xml=data_xml, public_name="YBPS", environment="WSPOOLHOM"
+        )
+        return await create_supplier(
+            url=url_create, payload=xml_complet, x3_client=self.client
+        )
 
     async def create_xml_import_items(
         self, xml_import: list[NFeSchema], xml_import_id: int
@@ -173,20 +192,28 @@ class XMLMatcher:
 
     def _score_valor(self, nf_valor, pedido_valor):
         if nf_valor == 0:
+            logger.info("NF sem valor")
             return Decimal(0)
 
         diff = abs(nf_valor - pedido_valor) / nf_valor
 
         # 🔥 corte agressivo
         if diff > Decimal("0.3"):  # mais de 30% diferente
+            logger.info(
+                f"Valor muito diferente (NF: {nf_valor} vs Pedido: {pedido_valor:.2f}) (diff: {diff:.2%})"
+            )
             return Decimal(0)
-
+        logger.info(
+            f"Valor dentro do esperado (NF: {nf_valor} vs Pedido: {pedido_valor:.2f}) (diff: {diff:.2%})"
+        )
         return max(Decimal(0), Decimal(1) - diff)
 
     def _similaridade(self, a, b):
         if not a or not b:
+            logger.info(f"{a} ou {b} nao tem itens para comparar")
             return Decimal(0)
-
+        
+        logger.info(f"Comparando '{a}' com '{b}'")
         return Decimal(token_set_ratio(a, b) / 100)
 
     def _filtrar_candidatos(self, nf, candidatos):
@@ -223,10 +250,12 @@ class XMLMatcher:
 
     def _itens_batem(self, itens_nf, itens_pedido):
         for i_nf in itens_nf:
+            logger.info(f"Verificando item NF '{i_nf['descricao']}' com itens do pedido")
             melhor = max(
                 self._similaridade(i_nf["descricao"], i_p["descricao"])
                 for i_p in itens_pedido
             )
+            logger.info(f"Melhor similaridade para item '{i_nf['descricao']}': {melhor:.2%}")
 
             if melhor < Decimal("0.7"):
                 return False
