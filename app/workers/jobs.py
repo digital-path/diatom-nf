@@ -21,7 +21,11 @@ from app.modules.xml_import.integrations.x3.parser import (
     extrair_pthnum_e_impostos_por_poplin,
 )
 from app.modules.xml_import.model import ItemMatchResult, XMLImportItems
-from app.modules.xml_import.service import XMLImportService, XMLMatcher
+from app.modules.xml_import.service import (
+    EmbeddingService,
+    XMLImportService,
+    XMLMatcher,
+)
 from app.workers.event_types import OutboxEventType
 from app.workers.schemas.app import ProductCreate, ProductRow
 from app.workers.util import backoff_seconds
@@ -48,7 +52,8 @@ async def find_purchase_order(event: OutboxContext) -> None:
 
     xml_import_service = XMLImportService(session=session, client=client)
     purchase_order_service = PurchaseOrderService(session=session, client=client)
-    matcher = XMLMatcher(client=client)
+    embedding_service = EmbeddingService()
+    matcher = XMLMatcher(client=client, embedding_service=embedding_service)
 
     xml_import_model = await xml_import_service.find_outbox_by_id(
         id=evento.aggregate_id
@@ -78,7 +83,10 @@ async def find_purchase_order(event: OutboxContext) -> None:
             for item in xml_import_model.items:
                 item: XMLImportItems
 
-                if not matcher.same_item(result=result, item=item):
+                if not matcher.same_item(result=result, item=item) and len(results) > 1:
+                    logger.warning(
+                        f"Divergência de item no item {item.id} do XML {xml_import_model.id}"
+                    )
                     continue
 
                 match_found = True
@@ -202,6 +210,12 @@ async def receipt_created(event: OutboxContext) -> None:
         if not pthnum:
             erros = extrair_messages_x3(x3_response.text)
             logger.error(f"Erro ao criar a Recepção: {erros}")
+            continua = False
+            for erro in erros:
+                if "Modificação" in erro["message"]:
+                    continua = True
+            if not continua:
+                raise Exception(f"Erro ao criar a Recepção: {erros}")
             sleep(5)
             continue
         row_update = await xml_import_service.update_lines(

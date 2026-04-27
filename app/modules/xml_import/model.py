@@ -152,13 +152,6 @@ class XMLImportItems:
         init=False,
     )
 
-    __table_args__ = (
-        UniqueConstraint(
-            "xml_import_id",
-            "product_code",
-            name="xml_import_items_xml_import_id_item_number_uindex",
-        ),
-    )
 
     @classmethod
     def from_extracted_data(

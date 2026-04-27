@@ -60,7 +60,12 @@ async def import_xml(
         supplier_response = await xml_import_service.fetch_suppliers(
             schema.cnpj_emissor
         )
-        schema.codigo_fornecedor = supplier_response.get("code")
+        
+        try:
+            schema.codigo_fornecedor = supplier_response.get("code")
+        except Exception as e:
+            logger.error(f"Erro ao buscar fornecedor: {e}")
+            supplier_response = None
         if not supplier_response:
             supplier_response = await xml_import_service.create_supplier(schema.cnpj_emissor)
             schema.codigo_fornecedor = supplier_response.code
@@ -70,7 +75,10 @@ async def import_xml(
         try:
             schema.tracking_id = tracking_model.id
             xml_model = await xml_import_service.create_xml_import(schema)
-            await xml_import_service.create_xml_import_items(schema.itens, xml_model.id)
+            try:
+                await xml_import_service.create_xml_import_items(schema.itens, xml_model.id)
+            except Exception as e:
+                breakpoint()
             send_reception_event = OutboxEventCreate(
                 aggregate_type="xml_model",
                 aggregate_id=xml_model.id,

@@ -1,4 +1,5 @@
 import asyncio
+from functools import lru_cache
 import re
 import unicodedata
 from decimal import ROUND_HALF_UP, Decimal
@@ -26,6 +27,8 @@ from app.modules.xml_import.repository import XMLImportRepository
 from app.modules.xml_import.schemas.nfe_55_schema import NFeSchema
 from app.shared.clients.cnpj_search import search_cnpj
 from app.shared.services.base import BaseService
+from sentence_transformers import SentenceTransformer
+import numpy as np
 
 
 class XMLImportService(BaseService):
@@ -80,6 +83,25 @@ class XMLImportService(BaseService):
         return await self.repo.update_lines(invoice_id, lines)
 
 
+class EmbeddingService:
+    def __init__(self, model_name="all-MiniLM-L6-v2"):
+        self.model = SentenceTransformer(model_name, cache_folder="./models")
+
+    @lru_cache(maxsize=10000)
+    def embed(self, text: str):
+        return self.model.encode(text or "", normalize_embeddings=True)
+
+    def _embed_cached(self, text):
+        return self.embedding_service.embed(text)
+
+    def similarity(self, a: str, b: str) -> Decimal:
+        emb_a = self.embed(a)
+        emb_b = self.embed(b)
+
+        sim = float(np.dot(emb_a, emb_b))  # cosine similarity
+        return Decimal(str(sim))
+
+
 class XMLMatcher:
     STOPWORDS = {
         "LTDA",
@@ -118,7 +140,9 @@ class XMLMatcher:
         score_minimo=Decimal("0.65"),
         max_combinacoes=3,
         max_concorrencia=5,
+        embedding_service: EmbeddingService | None = None,
     ):
+        self.embedding_service = embedding_service
         self.client = client
         self.peso_valor = peso_valor
         self.peso_itens = peso_itens
@@ -131,6 +155,16 @@ class XMLMatcher:
     # -------------------------
     # NORMALIZAÇÃO TEXTO
     # -------------------------
+
+    def _similaridade_semantica(self, a, b):
+        if not self.embedding_service:
+            return Decimal(0)
+
+        try:
+            return self.embedding_service.similarity(a, b)
+        except Exception as e:
+            logger.error(f"Erro embedding: {e}")
+            return Decimal(0)
 
     def _normalizar_texto(self, texto: str) -> str:
         if not texto:
@@ -196,6 +230,9 @@ class XMLMatcher:
             return Decimal(0)
 
         diff = abs(nf_valor - pedido_valor) / nf_valor
+        logger.info(
+            f"Comparando valores: NF {nf_valor} vs Pedido {pedido_valor:.2f} (diff: {diff:.2%})"
+        )
 
         # 🔥 corte agressivo
         if diff > Decimal("0.3"):  # mais de 30% diferente
@@ -212,7 +249,7 @@ class XMLMatcher:
         if not a or not b:
             logger.info(f"{a} ou {b} nao tem itens para comparar")
             return Decimal(0)
-        
+
         logger.info(f"Comparando '{a}' com '{b}'")
         return Decimal(token_set_ratio(a, b) / 100)
 
@@ -249,16 +286,48 @@ class XMLMatcher:
         return filtrados
 
     def _itens_batem(self, itens_nf, itens_pedido):
-        for i_nf in itens_nf:
-            logger.info(f"Verificando item NF '{i_nf['descricao']}' com itens do pedido")
-            melhor = max(
-                self._similaridade(i_nf["descricao"], i_p["descricao"])
-                for i_p in itens_pedido
-            )
-            logger.info(f"Melhor similaridade para item '{i_nf['descricao']}': {melhor:.2%}")
+        if not itens_nf or not itens_pedido:
+            return False
 
-            if melhor < Decimal("0.7"):
-                return False
+        for i_nf in itens_nf:
+            melhor_fuzzy = Decimal(0)
+            melhor_semantico = Decimal(0)
+            
+            if isinstance(itens_pedido, dict):
+                itens_pedido = [itens_pedido]
+
+            for item in itens_pedido:
+                sim_fuzzy = self._similaridade(
+                    i_nf["descricao"],
+                    item["descricao"],
+                )
+                melhor_fuzzy = max(melhor_fuzzy, sim_fuzzy)
+
+                if sim_fuzzy > Decimal("0.4"):
+                    sim_sem = self._similaridade_semantica(
+                        i_nf["descricao"],
+                        item["descricao"],
+                    )
+                    melhor_semantico = max(melhor_semantico, sim_sem)
+
+                logger.info(
+                    f"Item '{i_nf['descricao']}' → fuzzy: {melhor_fuzzy:.2%}, semântico: {melhor_semantico:.2%}"
+                )
+
+                # 🔥 early stop (performance)
+                if melhor_fuzzy >= Decimal("0.7") or melhor_semantico >= Decimal(
+                    "0.75"
+                ):
+                    break
+
+            # decisão FINAL do item
+            if melhor_fuzzy >= Decimal("0.7"):
+                continue
+
+            if melhor_semantico >= Decimal("0.75"):
+                continue
+
+            return False
 
         return True
 
@@ -304,6 +373,13 @@ class XMLMatcher:
 
         candidatos = self._filtrar_candidatos(nf, candidatos)
         for p in candidatos:
+            if self._match_direto_1x1(nf, p):
+                return {
+                    "tipo": TipoPedido.UNICO,
+                    "pedido": p["raw"],
+                    "motivo": "MATCH_DIRETO_1X1",
+                    "confianca": Decimal(1),
+                }
             s_valor = self._score_valor(nf["valor"], p["valor"])
 
             if s_valor < Decimal("0.95"):
@@ -323,3 +399,26 @@ class XMLMatcher:
     async def match_itens(self, resultado):
         pedido = resultado["pedido"]
         return await get_order_by_order_number(pedido.pedido, client=self.client)
+
+    def _match_direto_1x1(self, nf, pedido):
+        # só entra se for 1 item em cada lado
+        if len(nf["itens"]) != 1 or len(pedido["itens"]) != 1:
+            return False
+
+        item_nf = nf["itens"][0]
+        item_pedido = pedido["itens"][0]
+
+        if item_nf["quantidade"] == item_pedido["quantidade"]:
+            return True  # match direto perfeito
+
+        similaridade = self._itens_batem([item_nf], item_pedido)
+
+        if similaridade < Decimal("0.6"):  # pode ser mais permissivo aqui
+            return False
+
+        # valida quantidade (opcional mas recomendado)
+        diff_qtd = abs(item_nf["quantidade"] - item_pedido["quantidade"])
+        if diff_qtd > 1:
+            return False
+
+        return True
