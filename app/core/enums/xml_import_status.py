@@ -15,6 +15,10 @@ class ERPStatus(StrEnum):
     DIVERGENCIA_QUANTIDADE = "divergencia_quantidade"
     SEM_DIVERGENCIA = "sem_divergencia"
     DIVERGENCIA_MULTIPLA = "divergencia_multipla"
+    ENTREGA_PARCIAL_VALOR = "entrega_parcial_valor"
+    ENTREGA_PARCIAL_QUANTIDADE = "entrega_parcial_quantidade"
+    VALOR_MAIOR = "valor_maior"
+    QUANTIDADE_MAIOR = "quantidade_maior"
 
 
 class TipoAcao(StrEnum):

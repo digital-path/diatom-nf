@@ -1,9 +1,17 @@
 from typing import List
 
 from app.core.enums.fiscal_status import STATUS_LABELS_PT
-from app.modules.tracking.schemas.domain import ERPItemSchema, ERPSchema, ValidacaoResponseSchema, XMLItemSchema, XMLSchema
+from app.modules.tracking.schemas.domain import (
+    ERPItemSchema,
+    ERPSchema,
+    ValidacaoResponseSchema,
+    ValidationResultSchema,
+    XMLItemSchema,
+    XMLSchema,
+)
 
 # --- ITEMS ---
+
 
 def map_xml_items(xml_import) -> List[XMLItemSchema]:
     return [
@@ -39,12 +47,13 @@ def map_erp_items(xml_import) -> List[ERPItemSchema]:
 
 # --- ROOTS ---
 
+
 def map_xml(tracking) -> XMLSchema:
     xml_import = tracking.xml_import
     purchase_order = tracking.purchase_order
 
     has_order = bool(getattr(purchase_order, "order", None))
-    
+
     was_created = getattr(purchase_order, "was_created", False)
 
     return XMLSchema(
@@ -63,7 +72,7 @@ def map_erp(tracking) -> ERPSchema:
     purchase_order = tracking.purchase_order
 
     has_order = bool(getattr(purchase_order, "order", None))
-    
+
     has_reception = bool(getattr(tracking, "reception", None))
 
     return ERPSchema(
@@ -74,7 +83,9 @@ def map_erp(tracking) -> ERPSchema:
         cliente=xml_import.razao_social_emissor,
         vendedor="Joao Silva",
         itens=map_erp_items(xml_import) if has_order else [],
-        numero_recepcao=tracking.reception.reception_code if has_reception and tracking.reception else None,
+        numero_recepcao=tracking.reception.reception_code
+        if has_reception and tracking.reception
+        else None,
     )
 
 
@@ -86,6 +97,9 @@ def map_validacao_response(tracking) -> ValidacaoResponseSchema:
         xml=map_xml(tracking),
         erp=map_erp(tracking),
         found=has_order,
+        validationResult=ValidationResultSchema(
+            type="quantity_diff", count=1, severity="warning"
+        ),
     )
 
 

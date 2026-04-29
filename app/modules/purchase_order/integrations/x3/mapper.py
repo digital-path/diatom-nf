@@ -117,7 +117,6 @@ def build_ypih_from_invoice(
     tab = SubElement(param, "TAB", ID="PIH3_2")
 
     for item in invoice.lines:
-        breakpoint()
         lin = SubElement(tab, "LIN", NUM=str(int(item.numero_linha)))
         SubElement(lin, "FLD", NAME="TYPORI").text = to_text(tipo)
         SubElement(lin, "FLD", NAME="NUMORI").text = to_text(invoice.receipt.pthnum)

@@ -259,16 +259,16 @@ class XMLMatcher:
         for p in candidatos:
             if nf["valor"] > 0:
                 diff = abs(nf["valor"] - p["valor"]) / nf["valor"]
-                if diff > Decimal("0.3"):
-                    logger.info(
-                        f"Pedido {p['raw'].pedido} descartado por valor diferente (NF: {nf['valor']} vs Pedido: {p['valor']:.2f}) (diff: {diff:.2})"
-                    )
-                    continue
+                # if diff > Decimal("0.3"):
+                #     logger.info(
+                #         f"Pedido {p['raw'].pedido} descartado por valor diferente (NF: {nf['valor']} vs Pedido: {p['valor']:.2f}) (diff: {diff:.2})"
+                #     )
+                #     continue
                 try:
                     data_pedido = parse(str(p["data"]))
                     diff_dias = abs((nf["data"] - data_pedido).days)
 
-                    if diff_dias > 90:
+                    if diff_dias > 180:
                         logger.info(
                             f"Pedido {p['raw'].pedido} descartado por ser muito antigo ({diff_dias} dias)"
                         )
@@ -344,9 +344,7 @@ class XMLMatcher:
         self, *, result: dict, item: XMLImportItems, threshold=Decimal("0.5")
     ):
         valor_item = item.unit_price.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-        valor_result = Decimal(result["valor_unitario"]).quantize(
-            Decimal("0.01"), rounding=ROUND_HALF_UP
-        )
+        valor_result = Decimal(result["valor_unitario"]).quantize( Decimal("0.01"), rounding=ROUND_HALF_UP )
         if abs(valor_item - valor_result) > threshold:
             return False
         return True
@@ -412,9 +410,9 @@ class XMLMatcher:
             return True  # match direto perfeito
 
         similaridade = self._itens_batem([item_nf], item_pedido)
-
-        if similaridade < Decimal("0.6"):  # pode ser mais permissivo aqui
-            return False
+        
+        if similaridade:
+            return True
 
         # valida quantidade (opcional mas recomendado)
         diff_qtd = abs(item_nf["quantidade"] - item_pedido["quantidade"])

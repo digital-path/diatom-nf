@@ -12,6 +12,12 @@ class XMLItemSchema(BaseModel):
     descricao: Optional[str]
     quantidade: Optional[float]
     valorUnitario: Optional[float]
+    
+    
+class ValidationResultSchema(BaseModel):
+    type: str
+    count: Optional[int] = None
+    severity: Optional[str] = None
 
 
 class ERPItemSchema(BaseModel):
@@ -47,3 +53,4 @@ class ValidacaoResponseSchema(BaseModel):
     xml: XMLSchema
     erp: ERPSchema
     found: bool
+    validationResult: ValidationResultSchema

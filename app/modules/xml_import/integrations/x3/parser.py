@@ -8,6 +8,7 @@ class Pedidos(BaseModel):
     pedido: str
     valor: float
     data_recebimento: str
+    operacao_fiscal: str
 
 
 def parser_x3_to_bpsnum(
@@ -22,6 +23,7 @@ def parser_x3_to_bpsnum(
             pedido=d.get("POHNUM"),
             valor=d.get("TTNFE"),
             data_recebimento=d.get("ORDDAT"),
+            operacao_fiscal=str(d.get("CODOPF")),
         )
         for d in data
     ]
@@ -44,8 +46,13 @@ def parser_x3_to_product(
             "quantidade": d.get("QTYUOM"),
             "valor_unitario": d.get("GROPRI"),
             "codigo_fiscal": d.get("XQCFOP"),
-            "codigo_tributario": d.get("XQCSTICMS"),
-            'codigo_fornecedor': d.get('BPSNUM'),
+            "codigo_fornecedor": d.get("BPSNUM"),
+            "variacao_codigo_fiscal": d.get("XQVARCFOP"),
+            "codigo_tributario_icms": d.get("XQCSTICMS"),
+            "codigo_tributario_pis": d.get("XQCSTPIS"),
+            "codigo_tributario_cofins": d.get("XQCSTCOF"),
+            "origem_icms": d.get("XQORIGEMICMS"),
+            "codigo_tributario_ipi": d.get("XQCSTIPI"),
         }
         for d in data
     ]

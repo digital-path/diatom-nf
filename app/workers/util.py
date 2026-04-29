@@ -20,7 +20,6 @@ async def product_handler(
     product: ProductRow, x3_client: X3HttpClient
 ) -> ProductCreate:
     logger.debug(f"Criando produto {product.name}")
-    breakpoint()
     result = await create_product(product.name, x3_client=x3_client)
     _product = get_itmref_from_soap(result.text, product.name)
     return ProductCreate(**_product, quantity=product.quantity)

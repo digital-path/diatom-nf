@@ -152,7 +152,6 @@ class XMLImportItems:
         init=False,
     )
 
-
     @classmethod
     def from_extracted_data(
         cls, schema: NFeItemSchema, xml_import_id: int
@@ -198,39 +197,40 @@ class ItemMatchResult:
         comment="CFOP do item da NF-e. Campo X3: XQCFOP.",
     )
 
+    variacao_codigo_fiscal: Mapped[str | None] = mapped_column(
+        String(10),
+        nullable=True,
+        comment="Variação do CFOP do item da NF-e. Usado para indicar divergências. Campo X3: XQVARCFOP.",
+    )
+
     origem_icms: Mapped[str | None] = mapped_column(
         String(1),
         nullable=True,
         comment="Origem da mercadoria para o ICMS. Campo X3: XQORIGEMICMS.",
-        init=False,
     )
 
     codigo_tributario_icms: Mapped[str | None] = mapped_column(
         String(4),
         nullable=True,
         comment="CST/CSOSN do ICMS do item. Campo X3: XQCSTICMS.",
-        init=False,
     )
 
     codigo_tributario_ipi: Mapped[str | None] = mapped_column(
         String(4),
         nullable=True,
         comment="CST do IPI do item. Campo X3: XQCSTIPI.",
-        init=False,
     )
 
     codigo_tributario_pis: Mapped[str | None] = mapped_column(
         String(4),
         nullable=True,
         comment="CST do PIS do item. Campo X3: XQCSTPIS.",
-        init=False,
     )
 
     codigo_tributario_cofins: Mapped[str | None] = mapped_column(
         String(4),
         nullable=True,
         comment="CST do COFINS do item. Campo X3: XQCSTCOF.",
-        init=False,
     )
 
     linha: Mapped[int | None] = mapped_column(
@@ -278,7 +278,8 @@ class ItemMatchResult:
         codigo_fiscal: str,
         xml_import_item_id: int,
         item_referencia: str,
-        status: ERPStatus
+        status: ERPStatus,
+        
     ):
         return cls(
             nome=nome,
@@ -287,5 +288,5 @@ class ItemMatchResult:
             codigo_fiscal=codigo_fiscal,
             item_id=xml_import_item_id,
             item_referencia=item_referencia,
-            status=status
+            status=status,
         )

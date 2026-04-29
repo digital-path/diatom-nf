@@ -553,6 +553,8 @@ function renderUserActions(validationResult) {
   var container = document.getElementById('userActionsButtons');
   var buttonsHtml = '';
 
+  console.log('Renderizando ações para status:', validationResult.type);
+
   switch (validationResult.type) {
     case 'success':
       buttonsHtml =
@@ -727,13 +729,13 @@ function loadValidationData(data) {
   var userActionsSection = document.getElementById('userActionsSection');
   userActionsSection.classList.add('hidden');
   userActionsSection.classList.remove('visible');
-  // if (currentStatus && isAutomaticStatus(currentStatus)) {
-  //   // Esconder seção "Ação Requerida" para status automáticos
-  // } else {
-  //   // Mostrar seção "Ação Requerida" para status que requerem intervenção
-  //   userActionsSection.classList.remove('hidden');
-  //   renderUserActions(validationResult);
-  // }
+  if (currentStatus && isAutomaticStatus(currentStatus)) {
+    // Esconder seção "Ação Requerida" para status automáticos
+  } else {
+    // Mostrar seção "Ação Requerida" para status que requerem intervenção
+    userActionsSection.classList.remove('hidden');
+    renderUserActions(validationResult);
+  }
 
   // Mostrar conteúdo
   showContent();

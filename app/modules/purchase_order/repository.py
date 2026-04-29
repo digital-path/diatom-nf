@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -11,10 +13,19 @@ class PurchaseOrderRepository(BaseRepository[PurchaseOrderModel]):
         super().__init__(session, PurchaseOrderModel)
 
     async def create(
-        self, purchase_order_data: str, tracking_id: int, was_created: bool = False
+        self,
+        purchase_order_data: str,
+        tracking_id: int,
+        operacao_fiscal: str,
+        # order_date: datetime,
+        was_created: bool = False,
     ) -> PurchaseOrderModel:
         purchase_order = PurchaseOrderModel(
-            order=purchase_order_data, tracking_id=tracking_id, was_created=was_created
+            order=purchase_order_data,
+            tracking_id=tracking_id,
+            operacao_fiscal=operacao_fiscal,
+            was_created=was_created,
+            # order_date=order_date,
         )
         self.session.add(purchase_order)
         await self.session.flush()

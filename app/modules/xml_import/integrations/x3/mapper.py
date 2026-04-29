@@ -13,12 +13,13 @@ def build_ypth_from_purchase_orders(
     items: XMLImportItems,
     xml_import: XMLImportModel,
     purchase_order: PurchaseOrderModel,
+    codpf: str,
     prhfcy: str = "DM001",
     cur: str = "BRL",
     obsadic: str = "",
 ) -> str:
     """
-    Gera o objectXml (PARAM) do YPTH a partir de PurchaseOrderModel + lines.
+    Gera  o objectXml da recepção (PARAM) do YPTH a partir de PurchaseOrderModel + lines.
 
     Espera que cada PurchaseOrderModel tenha:
       - numero_pedido
@@ -43,7 +44,7 @@ def build_ypth_from_purchase_orders(
     )
 
     # CODOPF → normalmente igual em todas as linhas
-    first_line = "131"
+    first_line = codpf
     SubElement(param, "FLD", NAME="CODOPF").text = str(first_line)
 
     SubElement(param, "FLD", NAME="NUMNFE").text = xml_import.numero_nfe
@@ -64,6 +65,21 @@ def build_ypth_from_purchase_orders(
         )
         SubElement(lin, "FLD", NAME="XQCSTICMS").text = str(
             item.match_result.codigo_tributario_icms
+        )
+        SubElement(lin, "FLD", NAME="XQCSTPIS").text = str(
+            item.match_result.codigo_tributario_pis
+        )
+        SubElement(lin, "FLD", NAME="XQCSTCOF").text = str(
+            item.match_result.codigo_tributario_cofins
+        )
+        SubElement(lin, "FLD", NAME="XQORIGEMICMS").text = str(
+            item.match_result.origem_icms
+        )
+        SubElement(lin, "FLD", NAME="XQVARCFOP").text = str(
+            item.match_result.variacao_codigo_fiscal
+        )
+        SubElement(lin, "FLD", NAME="QTYUOM").text = str(
+            item.match_result.quantidade
         )
 
     SubElement(param, "FLD", NAME="OBSADIC").text = obsadic

@@ -1,3 +1,4 @@
+from datetime import datetime
 from decimal import Decimal
 from typing import Mapping
 
@@ -39,20 +40,31 @@ class PurchaseOrderService(BaseService):
         self.repo = PurchaseOrderRepository(session)
 
     async def save_purchase_order(
-        self, purchase_order_data: str, tracking_id: int, was_created: bool = False
+        self,
+        purchase_order_data: str,
+        tracking_id: int,
+        operacao_fiscal: str,
+        # order_date: datetime,
+        was_created: bool = False,
     ) -> PurchaseOrderModel:
         return await self.repo.create(
-            purchase_order_data=purchase_order_data, tracking_id=tracking_id, was_created=was_created
+            purchase_order_data=purchase_order_data,
+            tracking_id=tracking_id,
+            operacao_fiscal=operacao_fiscal,
+            # order_date=order_date,
+            was_created=was_created,
         )
 
     async def create_product(self, product: ProductRow) -> ProductCreate:
         logger.info(f"Criando produto {product.name}")
-        normalized_unit = normalize_unit(product.unidade, context={"descricao": product.name})
+        normalized_unit = normalize_unit(
+            product.unidade, context={"descricao": product.name}
+        )
         logger.info(f"Unidade: {product.name} normalizada: {normalized_unit}")
         result = await create_product(
             product.name, x3_client=self.client, tipo_produto=normalized_unit
         )
-        
+
         _product = get_itmref_from_soap(result.text, product.name)
         return ProductCreate(**_product, quantity=product.quantity)
 
