@@ -24,14 +24,13 @@ class RuleResult:
     status: str
     message: str
 
-class DivergenceEngine:
 
+class DivergenceEngine:
     def evaluate_valor(self, result, item) -> RuleResult:
         valor_result = Decimal(str(result["valor_unitario"]))
         valor_item = Decimal(str(item.unit_price))
 
         diff = valor_item - valor_result
-
 
         if diff == 0:
             return RuleResult(
@@ -41,7 +40,7 @@ class DivergenceEngine:
                 diff=diff,
                 severity=Severity.INFO,
                 status="SEM_DIVERGENCIA",
-                message="Valor igual"
+                message="Valor igual",
             )
 
         direction = "maior" if diff > 0 else "menor"
@@ -55,7 +54,7 @@ class DivergenceEngine:
                 diff=diff,
                 severity=Severity.INFO,
                 status="ENTREGA_PARCIAL_VALOR",
-                message=f"Valor menor (entrega parcial): {abs(diff)} a menos"
+                message=f"Valor menor (entrega parcial): {abs(diff)} a menos",
             )
 
         return RuleResult(
@@ -65,14 +64,14 @@ class DivergenceEngine:
             diff=diff,
             severity=Severity.CRITICAL,
             status="VALOR_MAIOR",
-            message=f"Valor maior: {abs(diff)} a mais (necessita aprovação)"
+            message=f"Valor maior: {abs(diff)} a mais (necessita aprovação)",
         )
 
     def evaluate_quantidade(self, result, item) -> RuleResult:
         qtd_result = Decimal(result["quantidade"])
         qtd_item = Decimal(item.quantity)
 
-        diff =  qtd_item - qtd_result
+        diff = qtd_item - qtd_result
 
         if diff == 0:
             return RuleResult(
@@ -82,7 +81,7 @@ class DivergenceEngine:
                 diff=diff,
                 severity=Severity.INFO,
                 status="SEM_DIVERGENCIA",
-                message="Quantidade igual"
+                message="Quantidade igual",
             )
 
         direction = "maior" if diff > 0 else "menor"
@@ -95,7 +94,7 @@ class DivergenceEngine:
                 diff=diff,
                 severity=Severity.INFO,
                 status="ENTREGA_PARCIAL_QUANTIDADE",
-                message=f"Quantidade menor (entrega parcial): {abs(diff)} a menos"
+                message=f"Quantidade menor (entrega parcial): {abs(diff)} a menos",
             )
 
         return RuleResult(
@@ -105,5 +104,5 @@ class DivergenceEngine:
             diff=diff,
             severity=Severity.CRITICAL,
             status="QUANTIDADE_MAIOR",
-            message=f"Quantidade maior: {abs(diff)} a mais (necessita aprovação)"
+            message=f"Quantidade maior: {abs(diff)} a mais (necessita aprovação)",
         )

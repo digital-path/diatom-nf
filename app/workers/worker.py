@@ -8,6 +8,3 @@ if __name__ == "__main__":
     worker = Worker([domain_queue], connection=redis_conn)
     logger.info("Starting worker...")
     worker.work()
-
-
-

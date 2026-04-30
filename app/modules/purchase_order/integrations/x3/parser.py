@@ -4,8 +4,6 @@ from xml.etree import ElementTree as ET
 from app.shared.types import SearchResultDict
 
 
-
-
 def extract_last_number_from_message(root: ET.Element) -> str | None:
     for msg in root.iter("message"):
         text = msg.text or ""
@@ -84,7 +82,6 @@ def extrair_pohnum(xml_str: str) -> str | None:
     except Exception as e:
         print(f"Erro ao extrair POHNUM: {e}")
         return None
-    
 
 
 def extrair_itens(xml_str: str) -> list[dict]:

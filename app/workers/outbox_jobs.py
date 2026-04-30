@@ -6,7 +6,6 @@ from rq import Retry
 from app.workers import JOBS
 from app.workers.event_types import OutboxEventType
 
-
 JobFn = Callable[[int], Awaitable[None]]
 
 

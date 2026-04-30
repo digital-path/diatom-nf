@@ -1,12 +1,14 @@
 import asyncio
-from functools import lru_cache
 import re
 import unicodedata
 from decimal import ROUND_HALF_UP, Decimal
+from functools import lru_cache
 from typing import Mapping
 
+import numpy as np
 from dateutil.parser import parse
 from rapidfuzz.fuzz import token_set_ratio
+from sentence_transformers import SentenceTransformer
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -27,8 +29,6 @@ from app.modules.xml_import.repository import XMLImportRepository
 from app.modules.xml_import.schemas.nfe_55_schema import NFeSchema
 from app.shared.clients.cnpj_search import search_cnpj
 from app.shared.services.base import BaseService
-from sentence_transformers import SentenceTransformer
-import numpy as np
 
 
 class XMLImportService(BaseService):
@@ -292,7 +292,7 @@ class XMLMatcher:
         for i_nf in itens_nf:
             melhor_fuzzy = Decimal(0)
             melhor_semantico = Decimal(0)
-            
+
             if isinstance(itens_pedido, dict):
                 itens_pedido = [itens_pedido]
 
@@ -344,7 +344,9 @@ class XMLMatcher:
         self, *, result: dict, item: XMLImportItems, threshold=Decimal("0.5")
     ):
         valor_item = item.unit_price.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-        valor_result = Decimal(result["valor_unitario"]).quantize( Decimal("0.01"), rounding=ROUND_HALF_UP )
+        valor_result = Decimal(result["valor_unitario"]).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
         if abs(valor_item - valor_result) > threshold:
             return False
         return True
@@ -410,7 +412,7 @@ class XMLMatcher:
             return True  # match direto perfeito
 
         similaridade = self._itens_batem([item_nf], item_pedido)
-        
+
         if similaridade:
             return True
 

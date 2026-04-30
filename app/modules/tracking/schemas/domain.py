@@ -1,4 +1,5 @@
 from typing import Annotated, List, Optional
+
 from pydantic import AfterValidator, BaseModel
 
 
@@ -7,13 +8,14 @@ def format_ref(value):
         return "Sim" if value else "Não"
     return value
 
+
 class XMLItemSchema(BaseModel):
     codigo: str
     descricao: Optional[str]
     quantidade: Optional[float]
     valorUnitario: Optional[float]
-    
-    
+
+
 class ValidationResultSchema(BaseModel):
     type: str
     count: Optional[int] = None
@@ -34,7 +36,7 @@ class XMLSchema(BaseModel):
     dataEmissao: str
     fornecedor: Optional[str]
     cnpj: Optional[str]
-    pedidoRef: Annotated[Optional[bool|str], AfterValidator(format_ref)]
+    pedidoRef: Annotated[Optional[bool | str], AfterValidator(format_ref)]
     itens: List[XMLItemSchema]
 
 

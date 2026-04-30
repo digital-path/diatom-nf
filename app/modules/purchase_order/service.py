@@ -1,10 +1,11 @@
-from datetime import datetime
 from decimal import Decimal
 from typing import Mapping
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.integrations.x3 import X3HttpClient
+from app.core.logging import logger
 from app.modules.purchase_order.integrations.x3.clients import create_product
 from app.modules.purchase_order.integrations.x3.mapper import (
     build_ypoh_object_xml,
@@ -23,8 +24,6 @@ from app.modules.purchase_order.repository import PurchaseOrderRepository
 from app.modules.xml_import.model import XMLImportItems
 from app.shared.services.base import BaseService
 from app.workers.schemas.app import ProductCreate, ProductRow
-from app.core.logging import logger
-from app.core.config import settings
 
 
 def is_fracao(valor: Decimal) -> bool:

@@ -1,9 +1,8 @@
+import re
+import unicodedata
 from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict, computed_field
-
-import re
-import unicodedata
 
 
 def normalize_name(name: str) -> str:
@@ -24,14 +23,14 @@ def normalize_ind_db(text: str) -> str:
         .lower()
         .strip()
     )
-    
+
+
 class ProductBase(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     name: str
     code: str
-    quantity: int|Decimal
-    
-    
+    quantity: int | Decimal
+
     @computed_field
     @property
     def normalized_name(self) -> str:
@@ -44,13 +43,11 @@ class ProductRow(ProductBase):
     Arguments:
         ProductBase -- Schema de produto
     """
+
     code: str | None = None
     unidade: str | None = None
 
-
     model_config = ConfigDict(coerce_numbers_to_str=True)
-
-
 
 
 class ProductCreate(ProductBase):
@@ -59,4 +56,3 @@ class ProductCreate(ProductBase):
 
 class ProductResultDB(ProductBase):
     id: int
-    

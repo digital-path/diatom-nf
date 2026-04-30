@@ -2,16 +2,17 @@ import asyncio
 import datetime
 import time
 
-
-
 from app.core.logging import logger
+from app.db import models  # noqa: F401
 from app.db.session import SessionProd
 from app.modules.outbox.repository import OutBoxEventRepository
-from app.workers.constants import POLLER_BACKOFF_SECONDS, POLLER_MAX_ATTEMPTS, POLLER_SAMPLE_RATE
+from app.workers.constants import (
+    POLLER_BACKOFF_SECONDS,
+    POLLER_MAX_ATTEMPTS,
+    POLLER_SAMPLE_RATE,
+)
 from app.workers.event_types import OutboxEventType
 from app.workers.outbox_jobs import JOB_REGISTRY, JobConfig
-
-from app.db import models # noqa: F401
 
 from .queue import domain_queue
 

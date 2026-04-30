@@ -18,6 +18,7 @@ class FiscalDocumentStatus(str, Enum):
     ERROR = "ERROR"
     PRODUCT_CREATE = "PRODUCT_CREATE"
 
+
 STATUS_LABELS_PT = {
     "RECEIVED": "Recebemos seu documento",
     "PARSED": "Analisamos o documento",

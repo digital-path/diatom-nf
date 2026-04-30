@@ -1,8 +1,7 @@
-from typing import Annotated, Literal
 import xml.etree.ElementTree as ET
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, ConfigDict, StringConstraints
-
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 # Tipos reutilizáveis
 NonEmptyStr = Annotated[
@@ -35,6 +34,7 @@ DocumentStr = Annotated[
     StringConstraints(strip_whitespace=True, min_length=11, max_length=14),
 ]
 
+
 class AddressInfoXMLSchema(BaseModel):
     address_code: Literal["1"] = Field("1", alias="CODADR")
 
@@ -51,6 +51,7 @@ class AddressInfoXMLSchema(BaseModel):
     address_type_flag: Literal["2"] = Field("2", alias="BPAADDFLG")
 
     model_config = ConfigDict(populate_by_name=True)
+
 
 class SupplyXMLSchema(BaseModel):
     group_code: Literal["BRFOR"] = Field("BRFOR", alias="BSGCOD")
@@ -69,11 +70,11 @@ class SupplyXMLSchema(BaseModel):
     address: AddressInfoXMLSchema = Field(alias="ENDERECO")
     model_config = ConfigDict(populate_by_name=True)
 
+
 class SupplierBase(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     cnpj: str
     email: str
-
 
 
 class SupplierInWeb(SupplierBase):
@@ -102,7 +103,6 @@ class SupplyIntegrationX3(BaseModel):
     code: str = Field(..., alias="BPSNUM")
     cnpj: str = Field(..., alias="XQBPACRN")
     email: str = None
-
 
 
 def parser_suppliers_name_response(data: dict) -> list[dict]:

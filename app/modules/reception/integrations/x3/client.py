@@ -1,12 +1,11 @@
 from app.core.integrations.x3 import X3HttpClient
+from app.core.logging import logger
 from app.modules.reception.integrations.x3.parser import parse_pohnum_response
 from app.modules.reception.integrations.x3.urls import mount_pohnum_url
 from app.modules.reception.schemas.domain import (
     ReceiptModelX3Base,
     ReceiptModelX3GetResponse,
 )
-
-from app.core.logging import logger
 
 
 async def get_pohnum(

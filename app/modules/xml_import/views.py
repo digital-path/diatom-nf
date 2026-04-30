@@ -39,6 +39,4 @@ async def list(
     x3_client: X3HttpClient = Depends(get_x3_client),
 ):
 
-    return templates.TemplateResponse(
-        "validacao.html", {"request": request}
-    )
+    return templates.TemplateResponse("validacao.html", {"request": request})

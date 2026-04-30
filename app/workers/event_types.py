@@ -7,4 +7,3 @@ class OutboxEventType(StrEnum):
     BILLING_CREATED = "billing_created"
     ORDER_CREATED = "order_created"
     CREATED_PRODUCT = "create_product"
-    

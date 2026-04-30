@@ -1,11 +1,10 @@
 from .jobs import (
-    find_purchase_order,
-    receipt_created,
-    order_created,
-    create_product,
     billing_created,
+    create_product,
+    find_purchase_order,
+    order_created,
+    receipt_created,
 )
-
 
 JOBS = {
     job.__name__: job

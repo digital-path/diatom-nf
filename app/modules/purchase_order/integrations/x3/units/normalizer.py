@@ -1,5 +1,5 @@
+from .heuristics import guess_unit, resolve_ambiguous_unit
 from .mappings import UNIT_ALIAS_MAP, VALID_UNITS
-from .heuristics import resolve_ambiguous_unit, guess_unit
 
 
 def normalize_unit(unit: str, context: dict | None = None) -> str:

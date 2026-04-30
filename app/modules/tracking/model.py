@@ -1,1 +1,1 @@
-from app.shared.models.tracking import DocumentTrackingModel # noqa F401
+from app.shared.models.tracking import DocumentTrackingModel  # noqa F401

@@ -33,7 +33,6 @@ def get_first_codigo_fiscal(items: list) -> str:
     return ""
 
 
-
 def sum_total_price(items: list) -> Decimal:
     total = Decimal("0")
     for item in items:

@@ -122,11 +122,12 @@ async def find_purchase_order(event: OutboxContext) -> None:
                 # múltiplas divergências
                 elif len(status) > 1:
                     status = [ERPStatus.DIVERGENCIA_MULTIPLA]
+                    match_found = True
 
                 match_result_model = ItemMatchResult(
                     item_id=item.id,
                     nome=result["nome"],
-                    quantidade=item.quantity,
+                    quantidade=result["quantidade"],
                     valor_unitario=result["valor_unitario"],
                     codigo_fiscal=result["codigo_fiscal"],
                     variacao_codigo_fiscal=result["variacao_codigo_fiscal"],
@@ -188,18 +189,12 @@ async def receipt_created(event: OutboxContext) -> None:
     session = event.session
     client = event.x3_client
 
-    evento = event.event
-
     tracking_model = event.tracking_model
 
     order = tracking_model.purchase_order.order
 
     xml_import_service = XMLImportService(session=session, client=client)
     reception_service = ReceptionService(session=session, client=client)
-
-    xml_import_model = await xml_import_service.find_outbox_by_id(
-        id=evento.aggregate_id
-    )
 
     logger.info("Buscando a Recepção")
     pthnum = None

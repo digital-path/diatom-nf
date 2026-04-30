@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.enums.xml_import_status import TipoAcao
 from app.core.integrations.x3 import X3HttpClient
 from app.core.logging import logger
-from app.modules import supplier
+
 from app.modules.outbox.schemas.db_schema import OutboxEventCreate, OutBoxPayload
 from app.modules.outbox.service import OutBoxService
 from app.modules.tracking.schemas.domain import ValidacaoResponseSchema
@@ -14,12 +14,11 @@ from app.modules.tracking.schemas.respost import RecebidosRespostListSchema
 from app.modules.tracking.service import TrackingService
 from app.modules.xml_import.deps import file_extract
 from app.modules.xml_import.exceptions.exceptions import (
-    SupplierNotFoundException,
     XmlAlreadyExistsException,
     XMLInvalidException,
 )
 from app.modules.xml_import.integrations.x3.http.query import get_order_by_order_number
-from app.modules.xml_import.mapper import map_validacao_response
+from app.modules.xml_import.rules import map_validacao_response
 from app.modules.xml_import.schemas.nfe_55_schema import ActionRequest, NFeSchema
 from app.modules.xml_import.schemas.response_schema import ResponseSchema
 from app.modules.xml_import.service import XMLImportService
@@ -60,24 +59,27 @@ async def import_xml(
         supplier_response = await xml_import_service.fetch_suppliers(
             schema.cnpj_emissor
         )
-        
+
         try:
             schema.codigo_fornecedor = supplier_response.get("code")
         except Exception as e:
             logger.error(f"Erro ao buscar fornecedor: {e}")
             supplier_response = None
         if not supplier_response:
-            supplier_response = await xml_import_service.create_supplier(schema.cnpj_emissor)
+            supplier_response = await xml_import_service.create_supplier(
+                schema.cnpj_emissor
+            )
             schema.codigo_fornecedor = supplier_response.code
-
 
         success = False
         try:
             schema.tracking_id = tracking_model.id
             xml_model = await xml_import_service.create_xml_import(schema)
             try:
-                await xml_import_service.create_xml_import_items(schema.itens, xml_model.id)
-            except Exception as e:
+                await xml_import_service.create_xml_import_items(
+                    schema.itens, xml_model.id
+                )
+            except Exception:
                 breakpoint()
             send_reception_event = OutboxEventCreate(
                 aggregate_type="xml_model",
@@ -164,7 +166,6 @@ async def execute_action(
         )
         order = await get_order_by_order_number(request.numero_pedido, x3_client)
         if order:
-            result =tracking_model.xml_import.codigo_fornecedor == order[0]["codigo_fornecedor"]
-            
+            tracking_model.xml_import.codigo_fornecedor == order[0]["codigo_fornecedor"]
 
     await session.commit()

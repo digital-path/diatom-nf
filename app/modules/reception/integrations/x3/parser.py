@@ -1,8 +1,10 @@
 from xml.etree import ElementTree as ET
 
-from app.modules.reception.schemas.domain import ReceiptModelX3Base, ReceiptModelX3FindKeyResponse, ReceiptModelX3GetResponse
-
-
+from app.modules.reception.schemas.domain import (
+    ReceiptModelX3Base,
+    ReceiptModelX3FindKeyResponse,
+    ReceiptModelX3GetResponse,
+)
 
 
 def parse_pohnum_response(
@@ -21,7 +23,6 @@ def parse_pthnum_response(
     if not resources:
         return []
     return [model(**r) for r in resources][0]
-
 
 
 def extrair_pthnum(soap_xml: str) -> str | None:
@@ -85,6 +86,7 @@ def extrair_messages_x3(soap_xml: str) -> list[dict[str, str]]:
             )
 
     return mensagens
+
 
 def extrair_codigo_faturamento(soap_xml: str) -> dict[str, str] | None:
     """

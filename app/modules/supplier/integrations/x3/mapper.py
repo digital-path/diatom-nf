@@ -2,7 +2,6 @@ from xml.sax.saxutils import escape
 
 from app.modules.supplier.integrations.x3.parser import parser_receita_para_xml
 
-
 supplier_xml = """<PARAM>
     <FLD NAME="BSGCOD">{group_code}</FLD> 
     <FLD NAME="BPRSHO">{short_name}</FLD> 

@@ -78,9 +78,7 @@ def build_ypth_from_purchase_orders(
         SubElement(lin, "FLD", NAME="XQVARCFOP").text = str(
             item.match_result.variacao_codigo_fiscal
         )
-        SubElement(lin, "FLD", NAME="QTYUOM").text = str(
-            item.match_result.quantidade
-        )
+        SubElement(lin, "FLD", NAME="QTYUOM").text = str(item.quantity)
 
     SubElement(param, "FLD", NAME="OBSADIC").text = obsadic
 

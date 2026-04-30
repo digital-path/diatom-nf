@@ -24,7 +24,6 @@ def mount_xml(product_name: ProductX3Schema, tipo_produto: str) -> str:
     return tostring(param, encoding="utf-8", xml_declaration=False).decode()
 
 
-
 def build_ypoh_object_xml(
     *,
     bpsnum: str,

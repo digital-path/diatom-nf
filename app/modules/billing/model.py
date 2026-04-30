@@ -1,6 +1,6 @@
 from __future__ import annotations
-from typing import TYPE_CHECKING
 
+from typing import TYPE_CHECKING
 
 from sqlalchemy import DateTime, ForeignKey, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -17,10 +17,8 @@ class BillingModel:
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True, init=False)
     tracking_id: Mapped[int] = mapped_column(
-    ForeignKey("document_tracking.id"),
-    nullable=False,
-    unique=True
-)
+        ForeignKey("document_tracking.id"), nullable=False, unique=True
+    )
     created_at: Mapped[str] = mapped_column(
         DateTime,
         nullable=False,

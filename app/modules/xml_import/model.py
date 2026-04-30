@@ -3,15 +3,7 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
-from sqlalchemy import (
-    DateTime,
-    ForeignKey,
-    Integer,
-    Numeric,
-    String,
-    UniqueConstraint,
-    func,
-)
+from sqlalchemy import DateTime, ForeignKey, Integer, Numeric, String, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.enums.xml_import_status import ERPStatus, XMLStatus
@@ -190,6 +182,7 @@ class ItemMatchResult:
         nullable=True,
         comment="Valor unitário do item no ERP (X3).",
     )
+
     codigo_fiscal: Mapped[str] = mapped_column(
         String(10),
         nullable=True,
@@ -279,7 +272,6 @@ class ItemMatchResult:
         xml_import_item_id: int,
         item_referencia: str,
         status: ERPStatus,
-        
     ):
         return cls(
             nome=nome,
