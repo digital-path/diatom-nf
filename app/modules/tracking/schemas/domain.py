@@ -42,7 +42,7 @@ class XMLSchema(BaseModel):
 
 class ERPSchema(BaseModel):
     numero: Optional[str]
-    dataCriacao: Optional[str]
+    numero_fatura: Optional[str]
     recepcao: Optional[str]
     status: Optional[str]
     cliente: Optional[str]

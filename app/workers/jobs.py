@@ -5,6 +5,8 @@ from app.core.enums.fiscal_status import FiscalDocumentStatus
 from app.core.enums.pedido import TipoPedido
 from app.core.enums.xml_import_status import ERPStatus, XMLStatus
 from app.core.logging import logger
+from app.modules.billing.integrations.x3.mapper import build_ypih_from_invoice
+from app.modules.billing.service import BillingService
 from app.modules.outbox.decorators import OutboxContext, outbox_job
 from app.modules.outbox.schemas.db_schema import OutboxEventCreate, OutBoxPayload
 from app.modules.purchase_order.divergence_engine import DivergenceEngine
@@ -394,3 +396,25 @@ async def order_created(event: OutboxContext) -> None:
 async def billing_created(event: OutboxContext) -> None:
     evento = event.event
     logger.info(f"A função billing_created foi chamada para o evento {evento.id}")
+
+    session = event.session
+    client = event.x3_client
+    tracking_model = event.tracking_model
+    billing_service = BillingService(session=session, client=client)
+
+    xml_object = build_ypih_from_invoice(
+        invoice=tracking_model.xml_import,
+        items=tracking_model.xml_import.items,
+        codigo_recepcao=tracking_model.reception.reception_code,
+    )
+    xml = map_purchase_order_to_x3_xml(xml_object, public_name="YPIH")
+    result = await billing_service.create_billing(xml)
+    if result:
+        await billing_service.save_billing(
+            tracking_id=tracking_model.id, numero_faturamento=result
+        )
+        event.tracking_model.status = FiscalDocumentStatus.PROCESS_COMPLETED
+        session.add(event.tracking_model)
+    else:
+        logger.error("Failed to create billing")
+        raise Exception("Failed to create billing")

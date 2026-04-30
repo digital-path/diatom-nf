@@ -121,14 +121,18 @@ def map_xml(tracking) -> XMLSchema:
 def map_erp(tracking) -> ERPSchema:
     xml_import = tracking.xml_import
     purchase_order = tracking.purchase_order
+    billing = tracking.billing
+    
 
     has_order = bool(getattr(purchase_order, "order", None))
 
     has_reception = bool(getattr(tracking, "reception", None))
+    
+    has_billing = bool(getattr(tracking, "billing", None))
 
     return ERPSchema(
         numero=purchase_order.order if has_order else None,
-        dataCriacao=_format_date(xml_import.created_at),
+        numero_fatura=billing.numero_faturamento if has_billing and tracking.billing else None,
         recepcao=_format_date(xml_import.created_at),
         status=STATUS_LABELS_PT[tracking.status],
         cliente=xml_import.razao_social_emissor,

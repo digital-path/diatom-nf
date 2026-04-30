@@ -16,8 +16,15 @@ class BillingModel:
     __tablename__ = "billing"
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True, init=False)
+    
     tracking_id: Mapped[int] = mapped_column(
         ForeignKey("document_tracking.id"), nullable=False, unique=True
+    )
+    numero_faturamento: Mapped[str] = mapped_column(
+        unique=True,
+        index=True,
+        comment="Número do faturamento, NUM",
+        doc="Número do faturamento",
     )
     created_at: Mapped[str] = mapped_column(
         DateTime,
@@ -31,4 +38,4 @@ class BillingModel:
     )
 
     def __repr__(self):
-        return f"BillingModel(id={self.id}, tracking_id={self.tracking_id}, created_at={self.created_at})"
+        return f"BillingModel(id={self.id},created_at={self.created_at})"

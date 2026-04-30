@@ -252,6 +252,9 @@ function renderErpData(erp, found) {
 
   card.classList.remove('not-found');
 
+
+  
+
   container.innerHTML =
     '<div class="info-grid">' +
     '<div class="info-item">' +
@@ -264,7 +267,7 @@ function renderErpData(erp, found) {
     '</div>' +
     '<div class="info-item">' +
     '<span class="info-label">Data Criação</span>' +
-    '<span class="info-value">' + (erp.dataCriacao || 'N/A') + '</span>' +
+    '<span class="info-value highlight">' + (erp.numero_fatura || 'N/A') + '</span>' +
     '</div>' +
     '<div class="info-item">' +
     '<span class="info-label">Status</span>' +
