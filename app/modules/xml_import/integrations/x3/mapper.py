@@ -59,7 +59,7 @@ def build_ypth_from_purchase_orders(
         lin = SubElement(tab, "LIN", NUM=str(item.match_result.linha))
 
         SubElement(lin, "FLD", NAME="POHNUM").text = purchase_order.order
-        SubElement(lin, "FLD", NAME="POPLIN").text = str(item.match_result.linha * 1000)
+        SubElement(lin, "FLD", NAME="POPLIN").text = str((item.match_result.linha * 1000))
         SubElement(lin, "FLD", NAME="XQCFOP").text = str(
             item.match_result.codigo_fiscal
         )

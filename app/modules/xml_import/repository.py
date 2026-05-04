@@ -9,6 +9,8 @@ from app.modules.xml_import.schemas.extract.base import BaseSchema
 from app.modules.xml_import.schemas.nfe_55_schema import NFeSchema
 from app.shared.repositories.repository import BaseRepository
 
+from app.core.logging import logger
+
 
 class XMLImportRepository(BaseRepository[XMLImportModel]):
     def __init__(self, session):
@@ -127,11 +129,18 @@ class MatchResultRepository(BaseRepository[ItemMatchResult]):
         
     
     async def save_match_result(self, item_id: int, data: dict) -> ItemMatchResult:
-        if data.get("codigo_fornecedor"):
-            del data["codigo_fornecedor"]
-        if existing := await self.session.get(ItemMatchResult, item_id):
-            for key, value in data.items():
-                setattr(existing, key, value)
-            await self.session.flush()
+        data.pop("codigo_fornecedor", None)
+
+        with self.session.no_autoflush:
+            existing = await self.session.get(ItemMatchResult, item_id)
+
+        if existing:
+            logger.info(f"MatchResult for item_id {item_id} already exists")
             return existing
-        return await self.session.merge(ItemMatchResult(item_id=item_id, **data))
+
+        logger.info(f"Saving MatchResult for item_id {item_id}")
+
+        obj = ItemMatchResult(item_id=item_id, **data)
+        self.session.add(obj)
+
+        return obj  # sem flush aqui

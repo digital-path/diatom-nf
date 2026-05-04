@@ -345,7 +345,6 @@ async def process_item(
             )
 
         except Exception as e:
-            breakpoint()
             logger.error(f"Erro ao processar item {item.id}: {e}")
             return None
 
@@ -507,8 +506,23 @@ async def update_order(event: OutboxContext) -> None:
     xml_x3_run.set_field("NUMENC", event.tracking_model.purchase_order.order)
     xml_x3_run.set_field("NUMLIN", "1")
 
-    # with open("xml.xml", "w") as f:
-    #     f.write(xml_x3_run.to_string())
-    # breakpoint()
-
     await xml_x3_run.send_request()
+    
+    
+    send_reception_event = OutboxEventCreate(
+        aggregate_type="tracking_model",
+        aggregate_id=event.tracking_model.id,
+        enqued_by="order_created",
+        tracking_id=event.tracking_model.id,
+        event_type=OutboxEventType.RECEIPT_CREATED,
+        payload=OutBoxPayload(
+            quotation_id=event.tracking_model.id,
+            quotation_number=event.tracking_model.tracking_code,
+        ),
+    )
+    event.tracking_model.status = FiscalDocumentStatus.ORDER_CREATED
+
+    xml_import_model.status = XMLStatus.VALIDADO
+
+    session.add(event.tracking_model)
+    await event.outbox_service.create(send_reception_event)
