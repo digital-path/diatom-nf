@@ -3,7 +3,15 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
-from sqlalchemy import DateTime, ForeignKey, Integer, Numeric, String, func
+from sqlalchemy import (
+    DateTime,
+    ForeignKey,
+    Integer,
+    Numeric,
+    String,
+    func,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.enums.xml_import_status import ERPStatus, XMLStatus
@@ -230,7 +238,6 @@ class ItemMatchResult:
         Integer,
         nullable=True,
         comment="Número da linha do pedido/nota no X3. Ex.: POPLIN = 1000, 2000, 3000...",
-        init=False,
     )
 
     item_referencia: Mapped[int | None] = mapped_column(
@@ -260,6 +267,10 @@ class ItemMatchResult:
         onupdate=func.now(),
         comment="Data de atualização",
         init=False,
+    )
+
+    __table_args__ = (
+        UniqueConstraint("item_id", "item_referencia", name="uq_item_match_item_ref"),
     )
 
     @classmethod

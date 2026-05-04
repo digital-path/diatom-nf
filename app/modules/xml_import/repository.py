@@ -119,3 +119,19 @@ class XMLImportRepository(BaseRepository[XMLImportModel]):
 
         await self.session.flush()
         return updated_count
+
+
+class MatchResultRepository(BaseRepository[ItemMatchResult]):
+    def __init__(self, session):
+        super().__init__(session, ItemMatchResult)
+        
+    
+    async def save_match_result(self, item_id: int, data: dict) -> ItemMatchResult:
+        if data.get("codigo_fornecedor"):
+            del data["codigo_fornecedor"]
+        if existing := await self.session.get(ItemMatchResult, item_id):
+            for key, value in data.items():
+                setattr(existing, key, value)
+            await self.session.flush()
+            return existing
+        return await self.session.merge(ItemMatchResult(item_id=item_id, **data))

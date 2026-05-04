@@ -7,6 +7,10 @@ from app.core.enums.xml_import_status import ERPStatus, XMLStatus
 from app.core.logging import logger
 from app.modules.billing.integrations.x3.mapper import build_ypih_from_invoice
 from app.modules.billing.service import BillingService
+from app.modules.change.integrations.x3.mapper import (
+    SageX3RunHandler,
+    SageX3SOAPHandler,
+)
 from app.modules.outbox.decorators import OutboxContext, outbox_job
 from app.modules.outbox.schemas.db_schema import OutboxEventCreate, OutBoxPayload
 from app.modules.purchase_order.divergence_engine import DivergenceEngine
@@ -24,11 +28,14 @@ from app.modules.xml_import.integrations.x3.parser import (
     extrair_pthnum_e_impostos_por_poplin,
 )
 from app.modules.xml_import.model import ItemMatchResult, XMLImportItems
+from app.modules.xml_import.repository import MatchResultRepository
 from app.modules.xml_import.service import (
     EmbeddingService,
+    MatchResultService,
     XMLImportService,
     XMLMatcher,
 )
+from app.shared.types import ItemsDict
 from app.workers.event_types import OutboxEventType
 from app.workers.schemas.app import ProductCreate, ProductRow
 from app.workers.util import backoff_seconds
@@ -66,6 +73,7 @@ async def find_purchase_order(event: OutboxContext) -> None:
     orders = await get_order_by_cnpj_fornecedor(
         xml_import_model.cnpj_emissor, client=client
     )
+
     tracking_model = event.tracking_model
     if not orders:
         resultado = None
@@ -166,6 +174,32 @@ async def find_purchase_order(event: OutboxContext) -> None:
                 f"Nenhum item do XML {xml_import_model.id} bateu com o pedido encontrado"
             )
             pass
+
+    elif resultado and resultado["tipo"] == TipoPedido.GENERICO:
+        tracking_model.status = FiscalDocumentStatus.ORDER_FOUND
+        order = resultado["pedido"].pedido
+        operacao_fiscal = resultado["pedido"].operacao_fiscal
+        xml_import_model.status = XMLStatus.VALIDADO
+        await purchase_order_service.save_purchase_order(
+            purchase_order_data=order,
+            tracking_id=tracking_model.id,
+            was_created=False,
+            operacao_fiscal=operacao_fiscal,
+        )
+
+        send_reception_event = OutboxEventCreate(
+            aggregate_type="tracking_model",
+            aggregate_id=event.tracking_model.id,
+            enqued_by="find_purchase_order",
+            tracking_id=event.tracking_model.id,
+            event_type=OutboxEventType.UPDATE_ORDER,
+            payload=OutBoxPayload(
+                quotation_id=event.tracking_model.id,
+                quotation_number=event.tracking_model.tracking_code,
+            ),
+        )
+        await event.outbox_service.create(send_reception_event)
+
     else:
         tracking_model.status = FiscalDocumentStatus.ORDER_NOT_FOUND
         xml_import_model.status = XMLStatus.DIVERGENTE
@@ -269,7 +303,11 @@ async def receipt_created(event: OutboxContext) -> None:
 
 
 async def process_item(
-    item, purchase_order_service: PurchaseOrderService
+    item,
+    purchase_order_service: PurchaseOrderService,
+    match_result_service: MatchResultService,
+    extra: ItemsDict = None,
+    linha: int = None,
 ) -> ItemMatchResult:
     async with semaphore:
         try:
@@ -296,14 +334,18 @@ async def process_item(
                 )
                 product = await purchase_order_service.create_product(product_row)
 
-            return ItemMatchResult(
-                item_id=item.id,
-                nome=product.name,
-                quantidade=product.quantity,
-                valor_unitario=item.unit_price,
+            extra["nome"] = product.name
+            extra["item_referencia"] = product.code
+            extra["quantidade"] = product.quantity
+            extra["valor_unitario"] = item.unit_price
+            extra["linha"] = linha if linha else None
+
+            return await match_result_service.save_match_result(
+                item_id=item.id, data=extra
             )
 
         except Exception as e:
+            breakpoint()
             logger.error(f"Erro ao processar item {item.id}: {e}")
             return None
 
@@ -418,3 +460,55 @@ async def billing_created(event: OutboxContext) -> None:
     else:
         logger.error("Failed to create billing")
         raise Exception("Failed to create billing")
+
+
+@outbox_job(backoff_seconds=backoff_seconds)
+async def update_order(event: OutboxContext) -> None:
+    session = event.session
+    client = event.x3_client
+    evento = event.event
+    xml_import_service = XMLImportService(session=session, client=client)
+    purchase_order_service = PurchaseOrderService(session=session, client=client)
+    match_result_service = MatchResultService(session=session, client=client)
+
+    matcher = XMLMatcher(client=client, embedding_service=None)
+
+    result = await matcher.match_itens(
+        {"pedido": event.tracking_model.purchase_order.order}
+    )
+
+    xml_import_model = await xml_import_service.find_by_tracking_id(evento.tracking_id)
+    items = xml_import_model.items
+    produtos = []
+    tasks = [
+        process_item(
+            item, purchase_order_service, match_result_service, extra=result[0], linha=i
+        )
+        for i, item in enumerate(items, start=1)
+    ]
+
+    results = await asyncio.gather(*tasks, return_exceptions=True)
+    produtos = [r for r in results if isinstance(r, ItemMatchResult)]
+    session.add_all(produtos)
+    xml_x3_handler = SageX3SOAPHandler(client=client)
+    xml_x3_run = SageX3RunHandler(client=client)
+
+    xml_x3_handler.set_object_key("POHNUM", event.tracking_model.purchase_order.order)
+
+    for item in produtos:
+        xml_x3_handler.add_item(
+            itmref=item.item_referencia,
+            qty=item.quantidade,
+            price=item.valor_unitario,
+        )
+
+    await xml_x3_handler.send_request()
+
+    xml_x3_run.set_field("NUMENC", event.tracking_model.purchase_order.order)
+    xml_x3_run.set_field("NUMLIN", "1")
+
+    # with open("xml.xml", "w") as f:
+    #     f.write(xml_x3_run.to_string())
+    # breakpoint()
+
+    await xml_x3_run.send_request()

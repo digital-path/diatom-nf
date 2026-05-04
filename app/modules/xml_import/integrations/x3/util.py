@@ -20,7 +20,10 @@ def to_text(value: object | None) -> str:
         return ""
 
     if isinstance(value, Decimal):
-        # Mantém formato simples, sem notação científica
-        return format(value, "f")
+        # remove zeros à direita
+        normalized = value.normalize()
+
+        # evita notação científica (ex: 8E+1)
+        return format(normalized, "f").rstrip("0").rstrip(".") or "0"
 
     return str(value)

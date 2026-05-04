@@ -4,6 +4,7 @@ from .jobs import (
     find_purchase_order,
     order_created,
     receipt_created,
+    update_order,
 )
 
 JOBS = {
@@ -14,6 +15,7 @@ JOBS = {
         order_created,
         create_product,
         billing_created,
+        update_order,
     ]
 }
 __all__ = [
@@ -22,4 +24,5 @@ __all__ = [
     "billing_created",
     "order_created",
     "create_product",
+    "update_order",
 ]

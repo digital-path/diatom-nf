@@ -6,3 +6,4 @@ class TipoPedido(str, enum.Enum):
     COMBINADO = "multiplos_pedidos"
     NAO_ENCONTRADO = "nao_encontrado"
     DUVIDA = "duvida"
+    GENERICO = "generico"

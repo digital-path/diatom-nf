@@ -25,16 +25,77 @@ from app.modules.xml_import.integrations.x3.http.client import fetch_suppliers_c
 from app.modules.xml_import.integrations.x3.http.query import get_order_by_order_number
 from app.modules.xml_import.integrations.x3.http.urls import mount_supplier_url
 from app.modules.xml_import.model import XMLImportItems, XMLImportModel
-from app.modules.xml_import.repository import XMLImportRepository
+from app.modules.xml_import.repository import MatchResultRepository, XMLImportRepository
 from app.modules.xml_import.schemas.nfe_55_schema import NFeSchema
 from app.shared.clients.cnpj_search import search_cnpj
 from app.shared.services.base import BaseService
+
+
+GENERIC_TERMS = {
+    "MATERIAL",
+    "MATERIAIS",
+    "DESPESA",
+    "DESPESAS",
+    "PRODUTO",
+    "PRODUTOS",
+    "INSUMO",
+    "INSUMOS",
+    "DIVERSOS",
+    "GERAL",
+    "GERAIS",
+    "CONSUMO",
+    "LIMPEZA",
+    "ESCRITORIO",
+    "REFEITORIO",
+    "COPA",
+}
 
 
 class XMLImportService(BaseService):
     def __init__(self, session: AsyncSession, client: X3HttpClient | None = None):
         super().__init__(session, client)
         self.repo = XMLImportRepository(session)
+
+    def _normalizar_nf(self, xml):
+        itens = []
+
+        for item in xml.items:
+            descricao = self._normalizar_texto(item.product_description or "")
+
+            itens.append(
+                {
+                    "descricao": descricao,
+                    "quantidade": Decimal(item.quantity or 0),
+                    "generico": self._is_descricao_generica(descricao),
+                }
+            )
+
+        return {
+            "fornecedor": xml.codigo_fornecedor,
+            "valor": Decimal(xml.valor_total_nfe),
+            "data": xml.created_at,
+            "itens": itens,
+        }
+
+    def _is_descricao_generica(self, texto: str) -> bool:
+        texto_norm = self._normalizar_texto(texto)
+
+        if not texto_norm:
+            return True
+
+        palavras = texto_norm.split()
+
+        # 🔴 Muito curto → suspeito
+        if len(palavras) <= 2:
+            return True
+
+        # 🔴 Alta proporção de termos genéricos
+        genericas = [p for p in palavras if p in self.GENERIC_TERMS]
+
+        if len(genericas) / len(palavras) > 0.5:
+            return True
+
+        return False
 
     def read_xml(self, xml_str: str) -> NFeSchema | None:
         handler = XMLHandlerFactory.get_handler(xml_str)
@@ -358,6 +419,18 @@ class XMLMatcher:
             return False
         return True
 
+    def is_generic_description(self, description: str) -> bool:
+        description_norm = self._normalizar_texto(description)
+        if not description_norm:
+            return True
+
+        palavras = set(description_norm.split())
+        genericas = palavras.intersection(GENERIC_TERMS)
+        if len(genericas) / len(palavras) > 0.5:
+            return True
+
+        return False
+
     async def match(self, xml, pedidos):
         nf = self._normalizar_nf(xml)
 
@@ -372,7 +445,22 @@ class XMLMatcher:
         candidatos = [c for c in candidatos if c]
 
         candidatos = self._filtrar_candidatos(nf, candidatos)
+
         for p in candidatos:
+            is_generico = any(
+                self.is_generic_description(i["descricao"]) for i in p["itens"]
+            )
+            if is_generico:
+                logger.info(
+                    f"Pedido {p['raw'].pedido} tem descrição genérica, aplicando regra de match generico"
+                )
+                return {
+                    "tipo": TipoPedido.GENERICO,
+                    "pedido": p["raw"],
+                    "motivo": "DESCRICAO_GENERICA",
+                    "confianca": Decimal(1),
+                }
+
             if self._match_direto_1x1(nf, p):
                 return {
                     "tipo": TipoPedido.UNICO,
@@ -398,7 +486,11 @@ class XMLMatcher:
 
     async def match_itens(self, resultado):
         pedido = resultado["pedido"]
-        return await get_order_by_order_number(pedido.pedido, client=self.client)
+        if isinstance(pedido, str):
+            numero_pedido = pedido
+        else:
+            numero_pedido = pedido.pedido
+        return await get_order_by_order_number(numero_pedido, client=self.client)
 
     def _match_direto_1x1(self, nf, pedido):
         # só entra se for 1 item em cada lado
@@ -422,3 +514,11 @@ class XMLMatcher:
             return False
 
         return True
+
+class MatchResultService(BaseService):
+    def __init__(self, session: AsyncSession, client: X3HttpClient | None = None):
+        super().__init__(session, client)
+        self.repo = MatchResultRepository(session)
+    
+    async def save_match_result(self, item_id: int, data: dict):
+        return await self.repo.save_match_result(item_id, data)
