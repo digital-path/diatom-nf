@@ -28,7 +28,6 @@ from app.modules.xml_import.integrations.x3.parser import (
     extrair_pthnum_e_impostos_por_poplin,
 )
 from app.modules.xml_import.model import ItemMatchResult, XMLImportItems
-from app.modules.xml_import.repository import MatchResultRepository
 from app.modules.xml_import.service import (
     EmbeddingService,
     MatchResultService,
@@ -334,6 +333,17 @@ async def process_item(
                 )
                 product = await purchase_order_service.create_product(product_row)
 
+            if not extra:
+                extra = {
+                    "codigo_fiscal": "133",
+                    "variacao_codigo_fiscal": None,
+                    "codigo_tributario_icms": None,
+                    "codigo_tributario_pis": None,
+                    "codigo_tributario_cofins": None,
+                    "origem_icms": None,
+                    "codigo_tributario_ipi": None,
+                }
+
             extra["nome"] = product.name
             extra["item_referencia"] = product.code
             extra["quantidade"] = product.quantity
@@ -345,6 +355,7 @@ async def process_item(
             )
 
         except Exception as e:
+            breakpoint()
             logger.error(f"Erro ao processar item {item.id}: {e}")
             return None
 
@@ -364,11 +375,15 @@ async def create_product(event: OutboxContext) -> None:
     client = event.x3_client
     xml_import_service = XMLImportService(session=session, client=client)
     purchase_order_service = PurchaseOrderService(session=session, client=client)
+    match_result_service = MatchResultService(session=session, client=client)
 
     xml_import_model = await xml_import_service.find_by_tracking_id(evento.tracking_id)
     items = xml_import_model.items
     produtos = []
-    tasks = [process_item(item, purchase_order_service) for item in items]
+    tasks = [
+        process_item(item, purchase_order_service, match_result_service)
+        for item in items
+    ]
 
     results = await asyncio.gather(*tasks, return_exceptions=True)
     produtos = [r for r in results if isinstance(r, ItemMatchResult)]
@@ -409,7 +424,10 @@ async def order_created(event: OutboxContext) -> None:
         items, xml_import_model.codigo_fornecedor
     )
     await purchase_order_service.save_purchase_order(
-        purchase_order_data=order, tracking_id=tracking_model.id, was_created=True
+        purchase_order_data=order,
+        tracking_id=tracking_model.id,
+        was_created=True,
+        operacao_fiscal="133",  # TODO: pegar a operacao fiscal correta, talvez seja necessario criar um campo novo no XMLImportModel para isso
     )
     await purchase_order_service.update_lines(
         tracking_id=tracking_model.id, lines=itens
@@ -442,6 +460,12 @@ async def billing_created(event: OutboxContext) -> None:
     client = event.x3_client
     tracking_model = event.tracking_model
     billing_service = BillingService(session=session, client=client)
+    
+    if tracking_model.billing.numero_faturamento:
+        logger.info("Faturamento já existe, pulando criação")
+        event.tracking_model.status = FiscalDocumentStatus.PROCESS_COMPLETED
+        session.add(event.tracking_model)
+        return
 
     xml_object = build_ypih_from_invoice(
         invoice=tracking_model.xml_import,
@@ -470,11 +494,11 @@ async def update_order(event: OutboxContext) -> None:
     purchase_order_service = PurchaseOrderService(session=session, client=client)
     match_result_service = MatchResultService(session=session, client=client)
 
+    order = event.tracking_model.purchase_order.order
+
     matcher = XMLMatcher(client=client, embedding_service=None)
 
-    result = await matcher.match_itens(
-        {"pedido": event.tracking_model.purchase_order.order}
-    )
+    result = await matcher.match_itens({"pedido": order})
 
     xml_import_model = await xml_import_service.find_by_tracking_id(evento.tracking_id)
     items = xml_import_model.items
@@ -492,7 +516,7 @@ async def update_order(event: OutboxContext) -> None:
     xml_x3_handler = SageX3SOAPHandler(client=client)
     xml_x3_run = SageX3RunHandler(client=client)
 
-    xml_x3_handler.set_object_key("POHNUM", event.tracking_model.purchase_order.order)
+    xml_x3_handler.set_object_key("POHNUM", order)
 
     for item in produtos:
         xml_x3_handler.add_item(
@@ -503,12 +527,18 @@ async def update_order(event: OutboxContext) -> None:
 
     await xml_x3_handler.send_request()
 
-    xml_x3_run.set_field("NUMENC", event.tracking_model.purchase_order.order)
+    xml_x3_run.set_field("NUMENC", order)
     xml_x3_run.set_field("NUMLIN", "1")
 
     await xml_x3_run.send_request()
-    
-    
+
+    items = await matcher.match_itens({"pedido": order})
+
+    for item in items:
+        await match_result_service.update_lines(
+            pohnum=order, itmref=item["item_referencia"], linha=item["linha"]
+        )
+
     send_reception_event = OutboxEventCreate(
         aggregate_type="tracking_model",
         aggregate_id=event.tracking_model.id,

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime
+import re
 from xml.etree.ElementTree import Element, SubElement, tostring
 
 from app.core.soap.envelope import create_xml_envelope
@@ -10,13 +11,13 @@ from app.modules.xml_import.model import XMLImportItems, XMLImportModel
 from xml.etree import ElementTree as ET
 
 
-def extrair_codigo_faturamento(soap_xml: str) -> dict[str, str] | None:
+def extrair_codigo_faturamento(soap_xml: str) -> str | None:
     """
-    Extrai da resposta SOAP do X3:
+    Extrai o número da fatura da resposta SOAP do X3.
 
-    - PTHNUM
-
-    Retorna None se não conseguir encontrar o XML interno.
+    Tenta:
+    1. resultXml -> FLD NAME="NUM"
+    2. messages -> texto (ex: "fatura NFFDM0012605/000021")
     """
 
     root = ET.fromstring(soap_xml)
@@ -27,15 +28,36 @@ def extrair_codigo_faturamento(soap_xml: str) -> dict[str, str] | None:
         "xsd": "http://www.w3.org/2001/XMLSchema",
     }
 
+    # -------------------------------
+    # 1. Tentativa padrão (resultXml)
+    # -------------------------------
     result_xml_el = root.find(".//resultXml", ns)
-    if result_xml_el is None or not result_xml_el.text:
-        return None
 
-    result_root = ET.fromstring(result_xml_el.text)
+    if result_xml_el is not None and result_xml_el.text:
+        try:
+            result_root = ET.fromstring(result_xml_el.text)
 
-    for fld in result_root.findall(".//FLD"):
-        if fld.attrib.get("NAME") == "NUM":
-            return fld.text
+            for fld in result_root.findall(".//FLD"):
+                if fld.attrib.get("NAME") == "NUM":
+                    return fld.text
+        except ET.ParseError:
+            pass
+
+    # --------------------------------------
+    # 2. Fallback: buscar nos <message>
+    # --------------------------------------
+    messages = root.findall(".//message")
+
+    for msg in messages:
+        if not msg.text:
+            continue
+
+        # Exemplo: "Ref. registrada sobre fatura NFFDM0012605/000021"
+        match = re.search(r"fatura\s+([A-Z0-9]+/\d+)", msg.text, re.IGNORECASE)
+        if match:
+            return match.group(1)
+
+    return None
 
 
 def build_ypih_from_invoice(
@@ -65,16 +87,17 @@ def build_ypih_from_invoice(
 
     tab = SubElement(param, "TAB", ID="PIH3_2")
 
-    for item in items:
-        lin = SubElement(tab, "LIN", NUM=str(int(item.match_result.linha)))
+    for i, item in enumerate(items, start=1):
+        lin = SubElement(tab, "LIN", NUM=str(i))
         SubElement(lin, "FLD", NAME="TYPORI").text = to_text(tipo)
         SubElement(lin, "FLD", NAME="NUMORI").text = to_text(codigo_recepcao)
-        SubElement(lin, "FLD", NAME="LINORI").text = to_text(int(item.match_result.linha) * 1000)
+        # SubElement(lin, "FLD", NAME="LINORI").text = to_text(item.match_result.linha)
+        SubElement(lin, "FLD", NAME="LINORI").text = to_text(i * 1000)
         SubElement(lin, "FLD", NAME="XQCFOP").text = to_text(item.match_result.codigo_fiscal)
         SubElement(lin, "FLD", NAME="XQCSTICMS").text = to_text(
             item.match_result.codigo_tributario_icms
         )
-        SubElement(lin, "FLD", NAME="XQORIGEMICMS").text = to_text(item.match_result.origem_icms)
+        SubElement(lin, "FLD", NAME="XQORIGEMICMS").text = to_text(item.match_result.origem_icms) if item.match_result.origem_icms else "0"
         SubElement(lin, "FLD", NAME="XQCSTIPI").text = to_text(
             item.match_result.codigo_tributario_ipi
         )

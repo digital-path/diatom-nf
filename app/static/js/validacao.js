@@ -266,7 +266,7 @@ function renderErpData(erp, found) {
     '<span class="info-value highlight">' + (erp.numero_recepcao || 'N/A') + '</span>' +
     '</div>' +
     '<div class="info-item">' +
-    '<span class="info-label">Data Criação</span>' +
+    '<span class="info-label">Número Fatura</span>' +
     '<span class="info-value highlight">' + (erp.numero_fatura || 'N/A') + '</span>' +
     '</div>' +
     '<div class="info-item">' +

@@ -48,67 +48,67 @@ async def import_xml(
 ):
     if not file.filename.lower().endswith(".xml"):
         raise XMLInvalidException("Arquivo não é XML")
-    async with session.begin():
-        xml_import_service = XMLImportService(session, x3_client)
-        tracking_service = TrackingService(session, x3_client)
-        outbox_service = OutBoxService(session, x3_client)
-        tracking_model = await tracking_service.create()
-        if not schema:
-            raise XMLInvalidException("XML precisa ser do tipo NFe 55")
+    xml_import_service = XMLImportService(session, x3_client)
+    tracking_service = TrackingService(session, x3_client)
+    outbox_service = OutBoxService(session, x3_client)
+    tracking_model = await tracking_service.create()
+    if not schema:
+        raise XMLInvalidException("XML precisa ser do tipo NFe 55")
 
-        supplier_response = await xml_import_service.fetch_suppliers(
+    supplier_response = await xml_import_service.fetch_suppliers(
+        schema.cnpj_emissor
+    )
+
+    try:
+        schema.codigo_fornecedor = supplier_response.get("code")
+    except Exception as e:
+        logger.error(f"Erro ao buscar fornecedor: {e}")
+        supplier_response = None
+    if not supplier_response:
+        supplier_response = await xml_import_service.create_supplier(
             schema.cnpj_emissor
         )
+        schema.codigo_fornecedor = supplier_response.code
 
+    success = False
+    try:
+        schema.tracking_id = tracking_model.id
+        xml_model = await xml_import_service.create_xml_import(schema)
         try:
-            schema.codigo_fornecedor = supplier_response.get("code")
-        except Exception as e:
-            logger.error(f"Erro ao buscar fornecedor: {e}")
-            supplier_response = None
-        if not supplier_response:
-            supplier_response = await xml_import_service.create_supplier(
-                schema.cnpj_emissor
+            await xml_import_service.create_xml_import_items(
+                schema.itens, xml_model.id
             )
-            schema.codigo_fornecedor = supplier_response.code
+        except Exception:
+            breakpoint()
+        send_reception_event = OutboxEventCreate(
+            aggregate_type="xml_model",
+            aggregate_id=xml_model.id,
+            tracking_id=tracking_model.id,
+            enqued_by="import_xml",
+            event_type=OutboxEventType.FIND_PURCHASE_ORDER,
+            payload=OutBoxPayload(
+                quotation_id=tracking_model.id,
+                quotation_number=tracking_model.tracking_code,
+            ),
+        )
 
-        success = False
-        try:
-            schema.tracking_id = tracking_model.id
-            xml_model = await xml_import_service.create_xml_import(schema)
-            try:
-                await xml_import_service.create_xml_import_items(
-                    schema.itens, xml_model.id
-                )
-            except Exception:
-                breakpoint()
-            send_reception_event = OutboxEventCreate(
-                aggregate_type="xml_model",
-                aggregate_id=xml_model.id,
-                tracking_id=tracking_model.id,
-                enqued_by="import_xml",
-                event_type=OutboxEventType.FIND_PURCHASE_ORDER,
-                payload=OutBoxPayload(
-                    quotation_id=tracking_model.id,
-                    quotation_number=tracking_model.tracking_code,
-                ),
-            )
+        await outbox_service.create(send_reception_event)
 
-            await outbox_service.create(send_reception_event)
-
-            success = True
-        except XmlAlreadyExistsException as e:
-            logger.error(e)
-            raise XMLInvalidException(str(e))
-        except Exception as e:
-            logger.error(e)
-            raise XMLInvalidException(str(e))
-        return {
-            "success": success,
-            "message": f"XML {file.filename}",
-            "filename": file.filename,
-            "metadata": json.loads(metadata) if metadata else metadata,
-            "warning": False,
-        }
+        success = True
+    except XmlAlreadyExistsException as e:
+        logger.error(e)
+        raise XMLInvalidException(str(e))
+    except Exception as e:
+        logger.error(e)
+        raise XMLInvalidException(str(e))
+    await session.commit()
+    return {
+        "success": success,
+        "message": f"XML {file.filename}",
+        "filename": file.filename,
+        "metadata": json.loads(metadata) if metadata else metadata,
+        "warning": False,
+    }
 
 
 @router.get("/validacao/{xml_id}", response_model=ValidacaoResponseSchema)

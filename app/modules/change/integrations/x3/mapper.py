@@ -3,10 +3,12 @@ from lxml.etree import CDATA
 from typing import Optional
 
 from app.core.integrations.x3 import X3HttpClient
+from app.modules.change.integrations.x3.parser import extract_statret_msgret
 from app.modules.xml_import.integrations.x3.util import to_text
 
 from .xml import xml_update_template, xml_delete_num_1_template
 from app.core.config import settings
+from app.core.logging import logger
 
 
 class SageX3SOAPHandler:
@@ -130,9 +132,13 @@ class SageX3SOAPHandler:
         return etree.tostring(self.root, pretty_print=True, encoding="UTF-8").decode()
 
     async def send_request(self):
+        with open("request_update.xml", "w", encoding="utf-8") as f:
+            f.write(self.to_string())
         response = await self.client.post(
             url=settings.x3_base_send_url, payload=self.to_string()
         )
+        with open("response_update.xml", "w", encoding="utf-8") as f:
+            f.write(response.text)
         return response
 
 
@@ -251,5 +257,10 @@ class SageX3RunHandler:
         response = await self.client.post_run(
             url=settings.x3_base_send_url, payload=self.to_string()
         )
+        statret, msgret = extract_statret_msgret(response.text)
+        if statret != 2:
+            logger.error(f"Erro na resposta do X3: STATRET={statret}, MSGRET={msgret}")
+        else:
+            logger.info(f"Resposta do X3: STATRET={statret}, MSGRET={msgret}")
         with open("run_response.xml", "w", encoding="utf-8") as f:
             f.write(response.text)

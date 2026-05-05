@@ -1,9 +1,11 @@
 from app.core.integrations.x3 import X3HttpClient
 from app.modules.billing.integrations.x3.mapper import extrair_codigo_faturamento
 from app.modules.billing.repository import BillingRepository
+from app.modules.reception.integrations.x3.parser import extrair_messages_x3
 from app.shared.services.base import BaseService
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
+from app.core.logging import logger
 
 
 class BillingService(BaseService):
@@ -12,12 +14,17 @@ class BillingService(BaseService):
         self.repo = BillingRepository(session)
 
     async def create_billing(self, xml: str):
-        with open("request.xml", "w") as f:
+        with open("request_billing.xml", "w") as f:
             f.write(xml)
         response = await self.client.post(url=settings.x3_base_send_url, payload=xml)
-        with open("response.xml", "w") as f:
+        with open("response_billing.xml", "w") as f:
             f.write(response.text)
-        return extrair_codigo_faturamento(response.text)
+        codigo_fatura = extrair_codigo_faturamento(response.text)
+        if not codigo_fatura:
+            message = extrair_messages_x3(response.text)
+            logger.error(f"Erro ao criar faturamento: {message}")
+            raise Exception(f"Erro ao criar faturamento: {message}")
+        return codigo_fatura
     
     async def save_billing(self, tracking_id: int, numero_faturamento: str):
         await self.repo.save_billing(tracking_id=tracking_id, numero_faturamento=numero_faturamento)

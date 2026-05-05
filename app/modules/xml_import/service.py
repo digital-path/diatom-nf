@@ -515,10 +515,17 @@ class XMLMatcher:
 
         return True
 
+
 class MatchResultService(BaseService):
     def __init__(self, session: AsyncSession, client: X3HttpClient | None = None):
         super().__init__(session, client)
         self.repo = MatchResultRepository(session)
-    
+
     async def save_match_result(self, item_id: int, data: dict):
         return await self.repo.save_match_result(item_id, data)
+
+    async def update_lines(self, pohnum: str, itmref: str, linha: int) -> int:
+        if int(linha) > 999:
+            logger.warning(f"Linha {linha} é maior que 999, ajustando para 999")
+            linha = int(linha / 1000) 
+        return await self.repo.update_lines(pohnum=pohnum, itmref=itmref, linha=linha)
