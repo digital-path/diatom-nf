@@ -12,9 +12,9 @@ class TrackingRepository(BaseRepository):
     def __init__(self, session: AsyncSession):
         super().__init__(session, DocumentTrackingModel)
 
-    async def create_tracking(self, code: str) -> DocumentTrackingModel:
+    async def create_tracking(self, code: str, method_payment: bool) -> DocumentTrackingModel:
         model = DocumentTrackingModel(
-            tracking_code=code, status=FiscalDocumentStatus.RECEIVED
+            tracking_code=code, status=FiscalDocumentStatus.RECEIVED, credit_card_payment=method_payment
         )
         self.session.add(model)
         await self.session.flush()

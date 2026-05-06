@@ -66,6 +66,9 @@ class NFeSchema(BaseExtractedSchema):
     razao_social_emissor: str
     cnpj_destinatario: CNPJStr
     razao_social_destinatario: str
+    uf_emissor: str
+    uf_destinatario: str
+    same_uf: bool
     itens: list[NFeItemSchema]
 
     required_fields = (
@@ -81,12 +84,19 @@ class NFeSchema(BaseExtractedSchema):
         "itens",
         "razao_social_emissor",
         "razao_social_destinatario",
+        "uf_emissor",
+        "uf_destinatario",
+        "same_uf",
     )
 
     @classmethod
-    def from_extracted_data(cls, data: dict) -> "NFeSchema":
-        cls.validate_required_fields(data)
+    def from_extracted_data(cls, data: dict) -> "NFeSchema":        
+        if data.get("uf_emissor") and data.get("uf_destinatario"):
+            data["same_uf"] = ( cls.parse_str(data.get("uf_emissor")) == cls.parse_str(data.get("uf_destinatario")) )
+        else:
+            data["same_uf"] = False
 
+        cls.validate_required_fields(data)
         return cls(
             tipo_documento=cls.parse_str(data.get("tipo_documento")),
             modelo=cls.parse_str(data.get("modelo")),
@@ -106,6 +116,9 @@ class NFeSchema(BaseExtractedSchema):
                 NFeItemSchema.from_extracted_data(item)
                 for item in data.get("itens", [])
             ],
+            uf_emissor=cls.parse_str(data.get("uf_emissor")),
+            uf_destinatario=cls.parse_str(data.get("uf_destinatario")),
+            same_uf=data.get("same_uf"),
         )
 
 

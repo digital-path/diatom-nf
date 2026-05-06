@@ -74,17 +74,22 @@ class PurchaseOrderService(BaseService):
         return parse_products_response(response.json())
 
     async def create_order(
-        self, items: list[XMLImportItems], codigo_fornecedor: str
+        self, items: list[XMLImportItems], codigo_fornecedor: str, operacao_fiscal: str
     ) -> tuple[str, list[dict]]:
         object_xml = build_ypoh_object_xml(
             bpsnum=codigo_fornecedor,
             lines=items,
+            codopf=operacao_fiscal,
         )
         soap_xml = map_purchase_order_to_x3_xml(object_xml)
         logger.info(f"Enviando XML para X3: {codigo_fornecedor}")
+        with open("request_order.xml", "w") as f:
+            f.write(soap_xml)
         response = await self.client.post(
             url=settings.x3_base_send_url, payload=soap_xml
         )
+        with open("response_order.xml", "w") as f:
+            f.write(response.text)
         logger.success(f"X3 respondeu: {codigo_fornecedor}")
         return extrair_pohnum(response.text), extrair_itens(response.text)
 

@@ -97,6 +97,12 @@ class NFe55(BaseXMLHandler):
             "razao_social_emissor": get_text(
                 '//*[local-name()="emit"]/*[local-name()="xNome"]'
             ),
+            "uf_emissor": get_text(
+                '//*[local-name()="emit"]/*[local-name()="enderEmit"]/*[local-name()="UF"]'
+            ),
+            "uf_destinatario": get_text(
+                '//*[local-name()="dest"]/*[local-name()="enderDest"]/*[local-name()="UF"]'
+            ),
             "cnpj_destinatario": get_text(
                 '//*[local-name()="dest"]/*[local-name()="CNPJ"]'
             )

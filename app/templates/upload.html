@@ -128,6 +128,128 @@
     .btn-outline.btn-copy i {
       margin-right: 0.25rem;
     }
+
+    /* Credit Card Toggle Section */
+    .credit-card-toggle-section {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 1rem;
+      padding: 1rem 1.5rem;
+      margin: 0 1.5rem 1.5rem;
+      background: linear-gradient(135deg, #fef3c7 0%, #fde68a 100%);
+      border: 2px solid #f59e0b;
+      border-radius: 12px;
+      transition: all 0.3s ease;
+    }
+
+    .credit-card-toggle-section.active {
+      background: linear-gradient(135deg, #d1fae5 0%, #a7f3d0 100%);
+      border-color: #10b981;
+    }
+
+    .credit-card-toggle-label {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      font-weight: 600;
+      font-size: 0.95rem;
+      color: #92400e;
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .credit-card-toggle-section.active .credit-card-toggle-label {
+      color: #065f46;
+    }
+
+    .credit-card-toggle-label i {
+      font-size: 1.25rem;
+    }
+
+    .credit-card-toggle-info {
+      font-size: 0.8rem;
+      color: #b45309;
+      max-width: 300px;
+      line-height: 1.4;
+    }
+
+    .credit-card-toggle-section.active .credit-card-toggle-info {
+      color: #047857;
+    }
+
+    /* Toggle Switch */
+    .toggle-switch {
+      position: relative;
+      width: 56px;
+      height: 30px;
+      flex-shrink: 0;
+    }
+
+    .toggle-switch input {
+      opacity: 0;
+      width: 0;
+      height: 0;
+    }
+
+    .toggle-slider {
+      position: absolute;
+      cursor: pointer;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background-color: #d1d5db;
+      transition: 0.3s;
+      border-radius: 30px;
+      box-shadow: inset 0 2px 4px rgba(0,0,0,0.1);
+    }
+
+    .toggle-slider:before {
+      position: absolute;
+      content: "";
+      height: 24px;
+      width: 24px;
+      left: 3px;
+      bottom: 3px;
+      background-color: white;
+      transition: 0.3s;
+      border-radius: 50%;
+      box-shadow: 0 2px 4px rgba(0,0,0,0.2);
+    }
+
+    .toggle-switch input:checked + .toggle-slider {
+      background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+    }
+
+    .toggle-switch input:checked + .toggle-slider:before {
+      transform: translateX(26px);
+    }
+
+    .toggle-switch input:focus + .toggle-slider {
+      box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.3);
+    }
+
+    /* Status indicator in button */
+    .credit-card-indicator {
+      display: none;
+      align-items: center;
+      gap: 0.5rem;
+      padding: 0.25rem 0.75rem;
+      background: rgba(16, 185, 129, 0.2);
+      border-radius: 20px;
+      font-size: 0.75rem;
+      color: #065f46;
+      margin-left: 0.5rem;
+    }
+
+    .credit-card-indicator.visible {
+      display: inline-flex;
+    }
+
+    .credit-card-indicator i {
+      font-size: 0.7rem;
+    }
   </style>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -197,6 +319,21 @@
             <span class="stat-label">Invalidos</span>
           </div>
         </div>
+
+        <!-- Credit Card Toggle -->
+        <div class="credit-card-toggle-section" id="creditCardToggleSection">
+          <label class="credit-card-toggle-label" for="creditCardToggle">
+            <i class="fas fa-credit-card"></i>
+            <span>Pago no Cartao de Credito</span>
+          </label>
+          <label class="toggle-switch">
+            <input type="checkbox" id="creditCardToggle">
+            <span class="toggle-slider"></span>
+          </label>
+          <div class="credit-card-toggle-info" id="creditCardInfo">
+            <strong>Desativado:</strong> Envie notas NAO pagas no cartao
+          </div>
+        </div>
       </div>
     </section>
 
@@ -213,6 +350,10 @@
             <i class="fas fa-paper-plane"></i>
             Enviar XMLs
             <span class="btn-count" id="btnCount">0</span>
+            <span class="credit-card-indicator" id="creditCardIndicator">
+              <i class="fas fa-credit-card"></i>
+              Cartao
+            </span>
           </button>
         </div>
       </div>

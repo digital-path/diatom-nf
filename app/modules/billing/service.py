@@ -1,5 +1,7 @@
 from app.core.integrations.x3 import X3HttpClient
 from app.modules.billing.integrations.x3.mapper import extrair_codigo_faturamento
+from app.modules.billing.integrations.x3.parser import parser_billing
+from app.modules.billing.integrations.x3.url import mount_pthnum_url
 from app.modules.billing.repository import BillingRepository
 from app.modules.reception.integrations.x3.parser import extrair_messages_x3
 from app.shared.services.base import BaseService
@@ -25,6 +27,13 @@ class BillingService(BaseService):
             logger.error(f"Erro ao criar faturamento: {message}")
             raise Exception(f"Erro ao criar faturamento: {message}")
         return codigo_fatura
-    
+
     async def save_billing(self, tracking_id: int, numero_faturamento: str):
-        await self.repo.save_billing(tracking_id=tracking_id, numero_faturamento=numero_faturamento)
+        await self.repo.save_billing(
+            tracking_id=tracking_id, numero_faturamento=numero_faturamento
+        )
+
+    async def verify_billing(self, reception_code: str) -> str | None:
+        url = mount_pthnum_url(key=reception_code)
+        response = await self.client.get(url=url)
+        return parser_billing(response.json())

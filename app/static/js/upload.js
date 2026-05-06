@@ -5,6 +5,7 @@
 let selectedFiles = [];
 let fileIdCounter = 0;
 let uploadErrors = [];
+let isPaidByCreditCard = false;
 
 // ==========================================
 // ELEMENTOS DOM
@@ -39,7 +40,41 @@ const UPLOAD_ENDPOINT = '/api/v1/xml/import';
 document.addEventListener('DOMContentLoaded', function () {
   initDropzone();
   initButtons();
+  initCreditCardToggle();
 });
+
+// ==========================================
+// CREDIT CARD TOGGLE
+// ==========================================
+
+function initCreditCardToggle() {
+  const toggle = document.getElementById('creditCardToggle');
+  const section = document.getElementById('creditCardToggleSection');
+  const info = document.getElementById('creditCardInfo');
+  const indicator = document.getElementById('creditCardIndicator');
+
+  if (!toggle || !section || !info) return;
+
+  toggle.addEventListener('change', function () {
+    isPaidByCreditCard = this.checked;
+    
+    if (isPaidByCreditCard) {
+      section.classList.add('active');
+      info.innerHTML = '<strong>Ativado:</strong> Enviar somente notas pagas no cartao de credito';
+      if (indicator) indicator.classList.add('visible');
+      showToast('info', 'Cartao de Credito', 'As notas serao enviadas como pagas no cartao de credito');
+    } else {
+      section.classList.remove('active');
+      info.innerHTML = '<strong>Desativado:</strong> Envie notas NAO pagas no cartao';
+      if (indicator) indicator.classList.remove('visible');
+      showToast('info', 'Cartao de Credito', 'As notas serao enviadas como NAO pagas no cartao de credito');
+    }
+  });
+}
+
+function isCreditCardPayment() {
+  return isPaidByCreditCard;
+}
 
 // ==========================================
 // DROPZONE
@@ -414,12 +449,22 @@ function uploadFileWithProgress(fileData, { onProgress } = {}) {
 
     formData.append('file', fileData.file);
 
+    // Adiciona flag de pagamento no cartao de credito
+    const pagoCartao = isPaidByCreditCard ? 'true' : 'false';
+    formData.append('pago_cartao_credito', pagoCartao);
+    
+    console.log('[Upload] Arquivo:', fileData.name);
+    console.log('[Upload] Pago no Cartao de Credito:', pagoCartao);
+
     if (fileData.xmlData) {
-      formData.append('metadata', JSON.stringify({
+      const metadata = {
         nome: fileData.name,
         tamanho: fileData.size,
-        dados_xml: fileData.xmlData
-      }));
+        dados_xml: fileData.xmlData,
+        pago_cartao_credito: isPaidByCreditCard
+      };
+      formData.append('metadata', JSON.stringify(metadata));
+      console.log('[Upload] Metadata enviado:', metadata);
     }
 
     xhr.open('POST', UPLOAD_ENDPOINT, true);
@@ -609,6 +654,18 @@ window.getSelectedFiles = function () {
     xmlData: f.xmlData,
     error: f.error
   }));
+};
+
+window.isCreditCardPayment = function () {
+  return isPaidByCreditCard;
+};
+
+window.setCreditCardPayment = function (value) {
+  const toggle = document.getElementById('creditCardToggle');
+  if (toggle) {
+    toggle.checked = !!value;
+    toggle.dispatchEvent(new Event('change'));
+  }
 };
 
 // ==========================================

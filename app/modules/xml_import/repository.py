@@ -39,6 +39,7 @@ class XMLImportRepository(BaseRepository[XMLImportModel]):
             cnpj_destinatario=xml_import.cnpj_destinatario,
             tracking_id=xml_import.tracking_id,
             codigo_fornecedor=xml_import.codigo_fornecedor,
+            same_uf=xml_import.same_uf,
         )
 
         self.session.add(model)
@@ -181,7 +182,6 @@ class MatchResultRepository(BaseRepository[ItemMatchResult]):
         :param nova_linha: novo valor da linha (ex: 1000, 2000...)
         :param item_referencia: opcional, para garantir unicidade
         """
-        
 
         item = await self.find_match_result_by_api(pohnum, itmref)
         if not item:
@@ -189,5 +189,7 @@ class MatchResultRepository(BaseRepository[ItemMatchResult]):
             raise ValueError("Item não encontrado")
 
         item.linha = linha
-        logger.info(f"Atualizando linha do ItemMatchResult itemref {itmref} para {linha}")
+        logger.info(
+            f"Atualizando linha do ItemMatchResult itemref {itmref} para {linha}"
+        )
         return item

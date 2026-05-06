@@ -283,6 +283,11 @@ async def receipt_created(event: OutboxContext) -> None:
     if not pthnum and not reception:
         raise Exception("Nao foi possivel criar a Recepcao")
 
+    if tracking_model.credit_card_payment:
+        tracking_model.status = FiscalDocumentStatus.PROCESS_COMPLETED
+        session.add(tracking_model)
+        return
+
     event.tracking_model.status = FiscalDocumentStatus.RECEPTION_DONE
 
     session.add(event.tracking_model)
@@ -333,17 +338,6 @@ async def process_item(
                 )
                 product = await purchase_order_service.create_product(product_row)
 
-            if not extra:
-                extra = {
-                    "codigo_fiscal": "133",
-                    "variacao_codigo_fiscal": None,
-                    "codigo_tributario_icms": None,
-                    "codigo_tributario_pis": None,
-                    "codigo_tributario_cofins": None,
-                    "origem_icms": None,
-                    "codigo_tributario_ipi": None,
-                }
-
             extra["nome"] = product.name
             extra["item_referencia"] = product.code
             extra["quantidade"] = product.quantity
@@ -355,7 +349,6 @@ async def process_item(
             )
 
         except Exception as e:
-            breakpoint()
             logger.error(f"Erro ao processar item {item.id}: {e}")
             return None
 
@@ -380,8 +373,21 @@ async def create_product(event: OutboxContext) -> None:
     xml_import_model = await xml_import_service.find_by_tracking_id(evento.tracking_id)
     items = xml_import_model.items
     produtos = []
+
+    operacao_fiscal = "192" if xml_import_model.same_uf else "133"
+
+    extra = {
+        "codigo_fiscal": operacao_fiscal,
+        "variacao_codigo_fiscal": None,
+        "codigo_tributario_icms": None,
+        "codigo_tributario_pis": None,
+        "codigo_tributario_cofins": None,
+        "origem_icms": None,
+        "codigo_tributario_ipi": None,
+    }
+
     tasks = [
-        process_item(item, purchase_order_service, match_result_service)
+        process_item(item, purchase_order_service, match_result_service, extra=extra)
         for item in items
     ]
 
@@ -420,14 +426,16 @@ async def order_created(event: OutboxContext) -> None:
     xml_import_model = await xml_import_service.find_by_tracking_id(evento.tracking_id)
 
     items = xml_import_model.items
+    operacao_fiscal = "192" if xml_import_model.same_uf else "133"
     order, itens = await purchase_order_service.create_order(
-        items, xml_import_model.codigo_fornecedor
+        items, xml_import_model.codigo_fornecedor, operacao_fiscal=operacao_fiscal
     )
+
     await purchase_order_service.save_purchase_order(
         purchase_order_data=order,
         tracking_id=tracking_model.id,
         was_created=True,
-        operacao_fiscal="133",  # TODO: pegar a operacao fiscal correta, talvez seja necessario criar um campo novo no XMLImportModel para isso
+        operacao_fiscal=operacao_fiscal,
     )
     await purchase_order_service.update_lines(
         tracking_id=tracking_model.id, lines=itens
@@ -460,8 +468,20 @@ async def billing_created(event: OutboxContext) -> None:
     client = event.x3_client
     tracking_model = event.tracking_model
     billing_service = BillingService(session=session, client=client)
-    
-    if tracking_model.billing.numero_faturamento:
+
+    faturamento = await billing_service.verify_billing(
+        reception_code=tracking_model.reception.reception_code
+    )
+    has_faturamento = hasattr(tracking_model.billing, "numero_faturamento")
+    if faturamento or has_faturamento:
+        logger.info(
+            "Faturamento encontrado ou já existe um faturamento associado, verificando se é necessário salvar"
+        )
+        if faturamento and not has_faturamento:
+            logger.info("Faturamento encontrado, salvando")
+            await billing_service.save_billing(
+                tracking_id=tracking_model.id, numero_faturamento=faturamento
+            )
         logger.info("Faturamento já existe, pulando criação")
         event.tracking_model.status = FiscalDocumentStatus.PROCESS_COMPLETED
         session.add(event.tracking_model)

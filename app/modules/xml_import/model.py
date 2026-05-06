@@ -60,6 +60,10 @@ class XMLImportModel:
         nullable=False, comment="CNPJ do destinatário"
     )
 
+    same_uf: Mapped[bool] = mapped_column(
+        nullable=False, comment="UF do emissor e destinatário sao iguais"
+    )
+
     status: Mapped[XMLStatus] = mapped_column(
         nullable=False,
         default=XMLStatus.PENDENTE,

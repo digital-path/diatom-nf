@@ -28,8 +28,8 @@ def build_ypoh_object_xml(
     *,
     bpsnum: str,
     lines: list[XMLImportItems],
+    codopf: str,
     fcy: str = "DM001",
-    codopf: str = "131",
     yreq: str = "TI",
     obsadic: str = "",
 ) -> str:

@@ -38,6 +38,12 @@ class DocumentTrackingModel:
         nullable=False,
         index=True,
     )
+    
+    credit_card_payment: Mapped[bool] = mapped_column(
+        nullable=False,
+        default=False,
+        comment="Indica se a nota foi paga com cartão de crédito",
+    )
 
     status: Mapped[FiscalDocumentStatus] = mapped_column(
         nullable=False,
@@ -88,5 +94,7 @@ class DocumentTrackingModel:
         init=False,
     )
 
+    
+
     def __repr__(self):
-        return f"<DocumentTrackingModel tracking_code={self.tracking_code} status={self.status}>"
+        return f"<DocumentTrackingModel tracking_code={self.tracking_code} status={self.status} credit_card_payment={self.credit_card_payment}>"

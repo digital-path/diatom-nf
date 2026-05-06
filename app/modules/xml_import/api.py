@@ -28,6 +28,9 @@ from app.workers.event_types import OutboxEventType
 
 router = APIRouter(prefix="/api/v1/xml", tags=["XML API"])
 
+def method_payment_to_bool(value: str) -> bool:
+    return value.lower() == "true"
+
 
 @router.get("/list", response_model=RecebidosRespostListSchema)
 async def list_xmls(
@@ -42,16 +45,18 @@ async def list_xmls(
 async def import_xml(
     file: UploadFile = File(...),
     metadata: str | None = Form(None),
+    pago_cartao_credito: str = Form("false"),
     session: AsyncSession = Depends(get_session),
     x3_client: X3HttpClient = Depends(get_x3_client),
     schema: NFeSchema = Depends(file_extract),
 ):
+    method_payment = method_payment_to_bool(pago_cartao_credito)
     if not file.filename.lower().endswith(".xml"):
         raise XMLInvalidException("Arquivo não é XML")
     xml_import_service = XMLImportService(session, x3_client)
     tracking_service = TrackingService(session, x3_client)
     outbox_service = OutBoxService(session, x3_client)
-    tracking_model = await tracking_service.create()
+    tracking_model = await tracking_service.create(method_payment)
     if not schema:
         raise XMLInvalidException("XML precisa ser do tipo NFe 55")
 
@@ -78,8 +83,9 @@ async def import_xml(
             await xml_import_service.create_xml_import_items(
                 schema.itens, xml_model.id
             )
-        except Exception:
-            breakpoint()
+        except Exception as e:
+            logger.error(e)
+            raise XMLInvalidException(str(e))
         send_reception_event = OutboxEventCreate(
             aggregate_type="xml_model",
             aggregate_id=xml_model.id,

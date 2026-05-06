@@ -4,6 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.modules.purchase_order.model import PurchaseOrderModel
 from app.modules.xml_import.model import ItemMatchResult, XMLImportItems
 from app.shared.repositories.repository import BaseRepository
+from app.core.logging import logger
 
 
 class PurchaseOrderRepository(BaseRepository[PurchaseOrderModel]):
@@ -45,11 +46,14 @@ class PurchaseOrderRepository(BaseRepository[PurchaseOrderModel]):
                     linha=linha["NUM"],
                     item_referencia=linha["ITMREF"],
                     codigo_fiscal=linha["XQCFOP"],
-                    origem_icms=linha["XQORIGEMICMS"],
+                    origem_icms=linha.get("XQORIGEMICMS", "0"),
                     codigo_tributario_icms=linha["XQCSTICMS"],
                     codigo_tributario_ipi=linha["XQCSTIPI"],
                     codigo_tributario_pis=linha["XQCSTPIS"],
                     codigo_tributario_cofins=linha["XQCSTCOF"],
+                    variacao_codigo_fiscal=linha.get("XQVARCFOP", None),
+
+                    
                 )
             )
 
@@ -58,6 +62,5 @@ class PurchaseOrderRepository(BaseRepository[PurchaseOrderModel]):
             # 👇 soma quantas linhas foram afetadas
             if result.rowcount:
                 total_atualizados += result.rowcount
-
-        print(total_atualizados)
+        logger.info(f"Total de linhas atualizadas: {total_atualizados}")
         return total_atualizados

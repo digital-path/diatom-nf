@@ -29,9 +29,9 @@ class TrackingService(BaseService):
         super().__init__(session, client)
         self.repo = TrackingRepository(session)
 
-    async def create(self) -> DocumentTrackingModel:
+    async def create(self, method_payment: bool) -> DocumentTrackingModel:
         code = await DocumentCounterService(self.session).generate_quotation_code()
-        return await self.repo.create_tracking(code)
+        return await self.repo.create_tracking(code, method_payment)
 
     async def xmls_list(self) -> list[DocumentTrackingModel | None]:
         models = await self.repo.get_all()
