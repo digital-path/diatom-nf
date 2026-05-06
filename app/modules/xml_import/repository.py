@@ -40,6 +40,7 @@ class XMLImportRepository(BaseRepository[XMLImportModel]):
             tracking_id=xml_import.tracking_id,
             codigo_fornecedor=xml_import.codigo_fornecedor,
             same_uf=xml_import.same_uf,
+            estabelecimento=xml_import.estabelecimento,
         )
 
         self.session.add(model)

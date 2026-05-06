@@ -59,7 +59,9 @@ class XMLImportModel:
     cnpj_destinatario: Mapped[str] = mapped_column(
         nullable=False, comment="CNPJ do destinatário"
     )
-
+    estabelecimento: Mapped[str] = mapped_column(
+        nullable=False, comment="Estabelecimento (POHFCY)"
+    )
     same_uf: Mapped[bool] = mapped_column(
         nullable=False, comment="UF do emissor e destinatário sao iguais"
     )

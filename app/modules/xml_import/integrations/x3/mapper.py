@@ -23,7 +23,7 @@ def build_ypth_from_purchase_orders(
     xml_import: XMLImportModel,
     purchase_order: PurchaseOrderModel,
     codpf: str,
-    prhfcy: str = "DM001",
+    estabelecimento: str ,
     cur: str = "BRL",
     obsadic: str = "",
 ) -> str:
@@ -43,7 +43,7 @@ def build_ypth_from_purchase_orders(
     param = Element("PARAM")
 
     # Cabeçalho
-    SubElement(param, "FLD", NAME="PRHFCY").text = prhfcy
+    SubElement(param, "FLD", NAME="PRHFCY").text = estabelecimento
     SubElement(param, "FLD", NAME="BPSNUM").text = xml_import.codigo_fornecedor
 
     # Usa a data do primeiro pedido

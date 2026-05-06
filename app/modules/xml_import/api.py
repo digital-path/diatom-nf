@@ -28,8 +28,12 @@ from app.workers.event_types import OutboxEventType
 
 router = APIRouter(prefix="/api/v1/xml", tags=["XML API"])
 
+
 def method_payment_to_bool(value: str) -> bool:
     return value.lower() == "true"
+
+
+
 
 
 @router.get("/list", response_model=RecebidosRespostListSchema)
@@ -60,9 +64,7 @@ async def import_xml(
     if not schema:
         raise XMLInvalidException("XML precisa ser do tipo NFe 55")
 
-    supplier_response = await xml_import_service.fetch_suppliers(
-        schema.cnpj_emissor
-    )
+    supplier_response = await xml_import_service.fetch_suppliers(schema.cnpj_emissor)
 
     try:
         schema.codigo_fornecedor = supplier_response.get("code")
@@ -80,9 +82,7 @@ async def import_xml(
         schema.tracking_id = tracking_model.id
         xml_model = await xml_import_service.create_xml_import(schema)
         try:
-            await xml_import_service.create_xml_import_items(
-                schema.itens, xml_model.id
-            )
+            await xml_import_service.create_xml_import_items(schema.itens, xml_model.id)
         except Exception as e:
             logger.error(e)
             raise XMLInvalidException(str(e))

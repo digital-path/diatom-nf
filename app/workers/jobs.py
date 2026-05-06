@@ -1,5 +1,4 @@
 import asyncio
-import sqlite3
 from time import sleep
 
 import sqlalchemy
@@ -140,7 +139,6 @@ async def find_purchase_order(event: OutboxContext) -> None:
                     status = [ERPStatus.DIVERGENCIA_MULTIPLA]
                     match_found = True
 
-
                 match_result_model = ItemMatchResult(
                     item_id=item.id,
                     nome=result["nome"],
@@ -258,6 +256,7 @@ async def receipt_created(event: OutboxContext) -> None:
             xml_import=event.tracking_model.xml_import,
             purchase_order=event.tracking_model.purchase_order,
             codpf=event.tracking_model.purchase_order.operacao_fiscal,
+            estabelecimento=event.tracking_model.xml_import.estabelecimento,
         )
 
         xml = map_purchase_order_to_x3_xml(xml_object, public_name="YPTH")
@@ -437,7 +436,10 @@ async def order_created(event: OutboxContext) -> None:
     items = xml_import_model.items
     operacao_fiscal = "133" if xml_import_model.same_uf else "192"
     order, itens = await purchase_order_service.create_order(
-        items, xml_import_model.codigo_fornecedor, operacao_fiscal=operacao_fiscal
+        items,
+        xml_import_model.codigo_fornecedor,
+        operacao_fiscal=operacao_fiscal,
+        estabelecimento=xml_import_model.estabelecimento,
     )
 
     await purchase_order_service.save_purchase_order(
@@ -500,6 +502,7 @@ async def billing_created(event: OutboxContext) -> None:
         invoice=tracking_model.xml_import,
         items=tracking_model.xml_import.items,
         codigo_recepcao=tracking_model.reception.reception_code,
+        estabelecimento=tracking_model.xml_import.estabelecimento,
     )
     xml = map_purchase_order_to_x3_xml(xml_object, public_name="YPIH")
     result = await billing_service.create_billing(xml)

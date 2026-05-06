@@ -15,6 +15,16 @@ CNPJStr = Annotated[str, StringConstraints(min_length=11, max_length=14)]
 ChaveNFeStr = Annotated[str, StringConstraints(min_length=44, max_length=44)]
 
 
+def remove_especial_chars(value: str) -> str:
+    return "".join([char for char in value if char.isalnum()])
+
+
+def tipo_estabelecimento(cnpj: str) -> str | None:
+    ESTABELECIMENTOS = {"21373906634": "EB001", "43338797000144": "DM001"}
+
+    return ESTABELECIMENTOS.get(remove_especial_chars(cnpj))
+
+
 class NFeItemSchema(BaseItemSchema):
     codigo: str
     ean: Optional[str] = None
@@ -70,6 +80,7 @@ class NFeSchema(BaseExtractedSchema):
     uf_destinatario: str
     same_uf: bool
     itens: list[NFeItemSchema]
+    estabelecimento: str
 
     required_fields = (
         "tipo_documento",
@@ -87,12 +98,16 @@ class NFeSchema(BaseExtractedSchema):
         "uf_emissor",
         "uf_destinatario",
         "same_uf",
+        "estabelecimento",
     )
 
     @classmethod
-    def from_extracted_data(cls, data: dict) -> "NFeSchema":        
+    def from_extracted_data(cls, data: dict) -> "NFeSchema":
+        data["estabelecimento"] = tipo_estabelecimento(data.get("cnpj_destinatario"))
         if data.get("uf_emissor") and data.get("uf_destinatario"):
-            data["same_uf"] = ( cls.parse_str(data.get("uf_emissor")) == cls.parse_str(data.get("uf_destinatario")) )
+            data["same_uf"] = cls.parse_str(data.get("uf_emissor")) == cls.parse_str(
+                data.get("uf_destinatario")
+            )
         else:
             data["same_uf"] = False
 
@@ -119,6 +134,7 @@ class NFeSchema(BaseExtractedSchema):
             uf_emissor=cls.parse_str(data.get("uf_emissor")),
             uf_destinatario=cls.parse_str(data.get("uf_destinatario")),
             same_uf=data.get("same_uf"),
+            estabelecimento=data.get("estabelecimento"),
         )
 
 

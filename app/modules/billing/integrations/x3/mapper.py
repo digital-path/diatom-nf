@@ -65,7 +65,7 @@ def build_ypih_from_invoice(
     invoice: XMLImportModel,
     items: list[XMLImportItems],
     codigo_recepcao: str,
-    estabelecimento: str = "DM001",
+    estabelecimento: str,
     tipo: str = "2",
     tipo_fatura: str = "NFE",
     codigo_operacao: str = "131",

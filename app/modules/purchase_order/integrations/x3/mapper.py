@@ -29,7 +29,7 @@ def build_ypoh_object_xml(
     bpsnum: str,
     lines: list[XMLImportItems],
     codopf: str,
-    fcy: str = "DM001",
+    fcy: str,
     yreq: str = "TI",
     obsadic: str = "",
 ) -> str:
@@ -93,7 +93,7 @@ def map_get_purchase_order_to_x3_xml(object_xml: str) -> str:
 def build_ypih_from_invoice(
     *,
     invoice,
-    estabelecimento: str = "DM001",
+    estabelecimento: str,
     tipo: str = "2",
     tipo_fatura: str = "NFE",
     codigo_operacao: str = "131",
