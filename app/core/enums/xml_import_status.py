@@ -7,6 +7,7 @@ class XMLStatus(StrEnum):
     DIVERGENTE = "divergente"
     REJEITADO = "rejeitado"
     PROCESSANDO = "processando"
+    FINALIZADO = "finalizado"
 
 
 class ERPStatus(StrEnum):

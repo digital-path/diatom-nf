@@ -206,6 +206,7 @@ dependencies = [
     { name = "rq" },
     { name = "sentence-transformers" },
     { name = "sqlalchemy" },
+    { name = "taskipy" },
     { name = "tenacity" },
 ]
 
@@ -231,6 +232,7 @@ requires-dist = [
     { name = "rq", specifier = ">=2.8.0" },
     { name = "sentence-transformers", specifier = ">=5.4.1" },
     { name = "sqlalchemy", specifier = ">=2.0.48" },
+    { name = "taskipy", specifier = ">=1.14.1" },
     { name = "tenacity", specifier = ">=9.1.4,<10.0.0" },
 ]
 

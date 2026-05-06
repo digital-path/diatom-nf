@@ -1,4 +1,5 @@
 from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.purchase_order.model import PurchaseOrderModel
@@ -27,8 +28,13 @@ class PurchaseOrderRepository(BaseRepository[PurchaseOrderModel]):
             # order_date=order_date,
         )
         self.session.add(purchase_order)
-        await self.session.flush()
-        return purchase_order
+        try:
+            await self.session.flush()
+            return purchase_order
+
+        except IntegrityError:
+            await self.session.rollback()
+            return None  # 👈 já existe
 
     async def update_lines(self, xml_import_id: int, linhas_erp: list[dict]) -> int:
         subquery = select(XMLImportItems.id).where(
@@ -38,23 +44,24 @@ class PurchaseOrderRepository(BaseRepository[PurchaseOrderModel]):
         total_atualizados = 0
 
         for linha in linhas_erp:
+            origem_icms = linha.get("XQORIGEMICMS") or "0"
+
+            valores = {
+                "linha": linha["NUM"],
+                "item_referencia": linha["ITMREF"],
+                "codigo_fiscal": linha["XQCFOP"],
+                "origem_icms": origem_icms,
+                "codigo_tributario_icms": linha["XQCSTICMS"],
+                "codigo_tributario_ipi": linha["XQCSTIPI"],
+                "codigo_tributario_pis": linha["XQCSTPIS"],
+                "codigo_tributario_cofins": linha["XQCSTCOF"],
+                "variacao_codigo_fiscal": linha.get("XQVARCFOP"),
+            }
             stmt = (
                 update(ItemMatchResult)
                 .where(ItemMatchResult.item_referencia == int(linha["ITMREF"]))
                 .where(ItemMatchResult.item_id.in_(subquery))
-                .values(
-                    linha=linha["NUM"],
-                    item_referencia=linha["ITMREF"],
-                    codigo_fiscal=linha["XQCFOP"],
-                    origem_icms=linha.get("XQORIGEMICMS", "0"),
-                    codigo_tributario_icms=linha["XQCSTICMS"],
-                    codigo_tributario_ipi=linha["XQCSTIPI"],
-                    codigo_tributario_pis=linha["XQCSTPIS"],
-                    codigo_tributario_cofins=linha["XQCSTCOF"],
-                    variacao_codigo_fiscal=linha.get("XQVARCFOP", None),
-
-                    
-                )
+                .values(**valores)
             )
 
             result = await self.session.execute(stmt)

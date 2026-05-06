@@ -57,17 +57,17 @@ function initCreditCardToggle() {
 
   toggle.addEventListener('change', function () {
     isPaidByCreditCard = this.checked;
-    
+
     if (isPaidByCreditCard) {
       section.classList.add('active');
-      info.innerHTML = '<strong>Ativado:</strong> Enviar somente notas pagas no cartao de credito';
+      info.innerHTML = '<strong>Ativado:</strong> Enviar somente notas pagas no cartão de crédito';
       if (indicator) indicator.classList.add('visible');
-      showToast('info', 'Cartao de Credito', 'As notas serao enviadas como pagas no cartao de credito');
+      showToast('info', 'Cartão de Crédito', 'As notas serão enviadas como pagas no cartão de crédito');
     } else {
       section.classList.remove('active');
-      info.innerHTML = '<strong>Desativado:</strong> Envie notas NAO pagas no cartao';
+      info.innerHTML = '<strong>Desativado:</strong> Enviar notas não pagas no cartão de crédito';
       if (indicator) indicator.classList.remove('visible');
-      showToast('info', 'Cartao de Credito', 'As notas serao enviadas como NAO pagas no cartao de credito');
+      showToast('info', 'Cartão de Crédito', 'As notas serão enviadas como não pagas no cartão de crédito');
     }
   });
 }
@@ -452,7 +452,7 @@ function uploadFileWithProgress(fileData, { onProgress } = {}) {
     // Adiciona flag de pagamento no cartao de credito
     const pagoCartao = isPaidByCreditCard ? 'true' : 'false';
     formData.append('pago_cartao_credito', pagoCartao);
-    
+
     console.log('[Upload] Arquivo:', fileData.name);
     console.log('[Upload] Pago no Cartao de Credito:', pagoCartao);
 

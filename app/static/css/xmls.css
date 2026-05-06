@@ -420,6 +420,16 @@ body {
   color: #2563eb;
 }
 
+.status-badge.erro {
+  background: var(--color-error-bg);
+  color: #dc2626;
+}
+
+.status-badge.finalizado {
+  background: var(--color-success-bg);
+  color: #059669;
+}
+
 /* Nota Fiscal Cell */
 .nf-cell {
   display: flex;

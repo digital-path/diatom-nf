@@ -1,5 +1,8 @@
 import asyncio
+import sqlite3
 from time import sleep
+
+import sqlalchemy
 
 from app.core.enums.fiscal_status import FiscalDocumentStatus
 from app.core.enums.pedido import TipoPedido
@@ -84,12 +87,16 @@ async def find_purchase_order(event: OutboxContext) -> None:
         operacao_fiscal = resultado["pedido"].operacao_fiscal
         results = await matcher.match_itens(resultado)
         xml_import_model.status = XMLStatus.VALIDADO
-        await purchase_order_service.save_purchase_order(
-            purchase_order_data=order,
-            tracking_id=tracking_model.id,
-            was_created=False,
-            operacao_fiscal=operacao_fiscal,
-        )
+        try:
+            await purchase_order_service.save_purchase_order(
+                purchase_order_data=order,
+                tracking_id=tracking_model.id,
+                was_created=False,
+                operacao_fiscal=operacao_fiscal,
+            )
+        except sqlalchemy.exc.IntegrityError as e:
+            await session.rollback()
+            logger.error(e)
         for result in results:
             match_found = False
             status = []
@@ -133,6 +140,7 @@ async def find_purchase_order(event: OutboxContext) -> None:
                     status = [ERPStatus.DIVERGENCIA_MULTIPLA]
                     match_found = True
 
+
                 match_result_model = ItemMatchResult(
                     item_id=item.id,
                     nome=result["nome"],
@@ -146,9 +154,9 @@ async def find_purchase_order(event: OutboxContext) -> None:
                     codigo_tributario_cofins=result["codigo_tributario_cofins"],
                     origem_icms=result["origem_icms"],
                     codigo_tributario_ipi=result["codigo_tributario_ipi"],
+                    linha=int(result["linha"] / 1000),
                 )
                 match_result_model.status = status[0]
-                match_result_model.linha = int(result["linha"] / 1000)  # 1000 = 1 linha
 
                 session.add(match_result_model)
 
@@ -285,6 +293,7 @@ async def receipt_created(event: OutboxContext) -> None:
 
     if tracking_model.credit_card_payment:
         tracking_model.status = FiscalDocumentStatus.PROCESS_COMPLETED
+        tracking_model.xml_import.status = XMLStatus.VALIDADO
         session.add(tracking_model)
         return
 
@@ -374,7 +383,7 @@ async def create_product(event: OutboxContext) -> None:
     items = xml_import_model.items
     produtos = []
 
-    operacao_fiscal = "192" if xml_import_model.same_uf else "133"
+    operacao_fiscal = "133" if xml_import_model.same_uf else "192"
 
     extra = {
         "codigo_fiscal": operacao_fiscal,
@@ -426,7 +435,7 @@ async def order_created(event: OutboxContext) -> None:
     xml_import_model = await xml_import_service.find_by_tracking_id(evento.tracking_id)
 
     items = xml_import_model.items
-    operacao_fiscal = "192" if xml_import_model.same_uf else "133"
+    operacao_fiscal = "133" if xml_import_model.same_uf else "192"
     order, itens = await purchase_order_service.create_order(
         items, xml_import_model.codigo_fornecedor, operacao_fiscal=operacao_fiscal
     )

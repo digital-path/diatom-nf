@@ -93,7 +93,8 @@ function getStatusConfig(status) {
     validado: { label: 'Validado', icon: 'fa-check-circle' },
     divergente: { label: 'Divergente', icon: 'fa-exclamation-triangle' },
     rejeitado: { label: 'Rejeitado', icon: 'fa-times-circle' },
-    processando: { label: 'Processando', icon: 'fa-spinner fa-spin' }
+    processando: { label: 'Processando', icon: 'fa-spinner fa-spin' },
+    finalizado: { label: 'Finalizado', icon: 'fa-check-circle' }
   };
   return configs[status] || { label: status, icon: 'fa-question-circle' };
 }
@@ -107,11 +108,11 @@ function renderTable() {
   const cardsContainer = document.getElementById('xmlCardsContainer');
   const emptyState = document.getElementById('emptyState');
   const tableContainer = document.querySelector('.table-container');
-  
+
   const start = (currentPage - 1) * itemsPerPage;
   const end = start + itemsPerPage;
   const pageData = filteredData.slice(start, end);
-  
+
   if (pageData.length === 0) {
     tbody.innerHTML = '';
     cardsContainer.innerHTML = '';
@@ -119,10 +120,10 @@ function renderTable() {
     tableContainer.classList.add('hidden');
     return;
   }
-  
+
   emptyState.classList.add('hidden');
   tableContainer.classList.remove('hidden');
-  
+
   // Renderizar tabela desktop
   tbody.innerHTML = pageData.map(xml => {
     const statusConfig = getStatusConfig(xml.status);
@@ -167,7 +168,7 @@ function renderTable() {
       </tr>
     `;
   }).join('');
-  
+
   // Renderizar cards mobile
   cardsContainer.innerHTML = pageData.map(xml => {
     const statusConfig = getStatusConfig(xml.status);
@@ -230,28 +231,28 @@ function renderPagination() {
   const paginationPages = document.getElementById('paginationPages');
   const start = (currentPage - 1) * itemsPerPage + 1;
   const end = Math.min(currentPage * itemsPerPage, filteredData.length);
-  
+
   document.getElementById('paginationStart').textContent = filteredData.length > 0 ? start : 0;
   document.getElementById('paginationEnd').textContent = end;
   document.getElementById('paginationTotal').textContent = filteredData.length;
-  
+
   document.getElementById('btnPrevPage').disabled = currentPage === 1;
   document.getElementById('btnNextPage').disabled = currentPage === totalPages || totalPages === 0;
-  
+
   // Gerar botões de página
   let pagesHtml = '';
   const maxVisiblePages = 5;
   let startPage = Math.max(1, currentPage - Math.floor(maxVisiblePages / 2));
   let endPage = Math.min(totalPages, startPage + maxVisiblePages - 1);
-  
+
   if (endPage - startPage < maxVisiblePages - 1) {
     startPage = Math.max(1, endPage - maxVisiblePages + 1);
   }
-  
+
   for (let i = startPage; i <= endPage; i++) {
     pagesHtml += `<button class="page-btn ${i === currentPage ? 'active' : ''}" onclick="goToPage(${i})">${i}</button>`;
   }
-  
+
   paginationPages.innerHTML = pagesHtml;
 }
 
@@ -270,25 +271,25 @@ function applyFilters() {
   const status = document.getElementById('filterStatus').value;
   const period = document.getElementById('filterPeriod').value;
   const sort = document.getElementById('filterSort').value;
-  
+
   filteredData = xmlsData.filter(xml => {
     // Filtro de busca
-    const matchSearch = !search || 
+    const matchSearch = !search ||
       xml.numero.toLowerCase().includes(search) ||
       xml.chave.toLowerCase().includes(search) ||
       xml.fornecedor.toLowerCase().includes(search) ||
       (xml.pedidoErp && xml.pedidoErp.toLowerCase().includes(search));
-    
+
     // Filtro de status
     const matchStatus = !status || xml.status === status;
-    
+
     // Filtro de período
     let matchPeriod = true;
     if (period) {
       const xmlDate = new Date(xml.dataRecebimento);
       const today = new Date();
       today.setHours(0, 0, 0, 0);
-      
+
       if (period === 'hoje') {
         const xmlDay = new Date(xmlDate);
         xmlDay.setHours(0, 0, 0, 0);
@@ -303,10 +304,10 @@ function applyFilters() {
         matchPeriod = xmlDate >= monthAgo;
       }
     }
-    
+
     return matchSearch && matchStatus && matchPeriod;
   });
-  
+
   // Ordenação
   filteredData.sort((a, b) => {
     switch (sort) {
@@ -322,7 +323,7 @@ function applyFilters() {
         return 0;
     }
   });
-  
+
   currentPage = 1;
   updateSummary();
   renderTable();
@@ -336,10 +337,10 @@ function applyFilters() {
 function openXmlDetails(id) {
   const xml = xmlsData.find(x => x.id === id);
   if (!xml) return;
-  
+
   // Salvar dados no sessionStorage para a próxima página
   sessionStorage.setItem('selectedXml', JSON.stringify(xml));
-  
+
   // Navegar para a página de detalhes
   window.location.href = `validacao?id=${id}`;
 }
@@ -369,7 +370,7 @@ function openXmlDetails(id) {
  *   }
  * ]);
  */
-window.loadXmlList = function(xmls) {
+window.loadXmlList = function (xmls) {
   mockXmls.length = 0;
   mockXmls.push(...xmls);
   filteredData = [...xmls];
@@ -384,7 +385,7 @@ window.loadXmlList = function(xmls) {
  * @param {number} id - ID do XML
  * @param {string} newStatus - Novo status
  */
-window.updateXmlStatus = function(id, newStatus) {
+window.updateXmlStatus = function (id, newStatus) {
   const xml = xmlsData.find(x => x.id === id);
   if (xml) {
     xml.status = newStatus;
@@ -456,7 +457,7 @@ function applyFilters() {
 // EVENT LISTENERS
 // ==========================================
 
-document.addEventListener('DOMContentLoaded', async function() {
+document.addEventListener('DOMContentLoaded', async function () {
   await fetchXmls();
 
   document.getElementById('searchInput').addEventListener('input', debounce(applyFilters, 300));
@@ -464,20 +465,20 @@ document.addEventListener('DOMContentLoaded', async function() {
   document.getElementById('filterPeriod').addEventListener('change', applyFilters);
   document.getElementById('filterSort').addEventListener('change', applyFilters);
 
-  document.getElementById('btnPrevPage').addEventListener('click', function() {
+  document.getElementById('btnPrevPage').addEventListener('click', function () {
     if (currentPage > 1) {
       goToPage(currentPage - 1);
     }
   });
 
-  document.getElementById('btnNextPage').addEventListener('click', function() {
+  document.getElementById('btnNextPage').addEventListener('click', function () {
     const totalPages = Math.ceil(filteredData.length / itemsPerPage);
     if (currentPage < totalPages) {
       goToPage(currentPage + 1);
     }
   });
 
-  document.getElementById('btnRefresh').addEventListener('click', async function() {
+  document.getElementById('btnRefresh').addEventListener('click', async function () {
     this.classList.add('loading');
 
     try {
