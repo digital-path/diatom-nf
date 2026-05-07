@@ -1,4 +1,4 @@
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 
 import httpx
 from fastapi import Depends
@@ -35,3 +35,13 @@ async def get_x3_client(
     client: httpx.AsyncClient = Depends(get_http_client),
 ) -> X3HttpClient:
     return X3HttpClient(client)
+
+
+@contextmanager
+def http_sync_client():
+    with httpx.Client(
+        auth=httpx.BasicAuth(settings.user_x3, settings.password_x3),
+        transport=transport,
+        timeout=TIMEOUT_MAX,
+    ) as client:
+        yield client

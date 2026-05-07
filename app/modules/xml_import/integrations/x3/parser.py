@@ -152,3 +152,17 @@ def extrair_pthnum_e_impostos_por_poplin(soap_xml: str) -> dict[str, str] | None
         "pthnum": pthnum,
         "linhas": linhas,
     }
+
+def parser_estabelecimento(data: dict) -> str:
+    """Realiza o parser do response para pegar o codigo do estabelecimento
+
+    Arguments:
+        data -- Dados do json do response
+
+    Returns:
+        codigo do estabelecimento
+    """
+    resources = data.get("$resources")
+    if not resources:
+        return 
+    return resources[0].get("FCY")

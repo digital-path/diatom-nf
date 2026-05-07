@@ -23,3 +23,9 @@ class XmlAlreadyExistsException(AppException):
 
     def __init__(self, message: str):
         self.message = message
+
+class EstabelecimentoNotFoundException(AppException):
+    """Exceção de estabelecimento nao encontrado"""
+
+    def __init__(self, message):
+        self.message = message

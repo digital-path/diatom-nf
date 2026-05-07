@@ -2,17 +2,32 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Optional
 
+import httpx
 from pydantic import BaseModel, Field, StringConstraints
 from typing_extensions import Annotated
 
 from app.core.enums.xml_import_status import TipoAcao
+from app.modules.xml_import.exceptions.exceptions import EstabelecimentoNotFoundException
+from app.modules.xml_import.integrations.x3.parser import parser_estabelecimento
 from app.modules.xml_import.schemas.extract.base import (
     BaseExtractedSchema,
     BaseItemSchema,
 )
 
+from app.core.integrations.x3 import retry_policy
+from app.shared.deps.http_client import http_sync_client
+
 CNPJStr = Annotated[str, StringConstraints(min_length=11, max_length=14)]
 ChaveNFeStr = Annotated[str, StringConstraints(min_length=44, max_length=44)]
+
+
+@retry_policy
+def find_estabelecimento(documento: str) -> str | None:
+    url = f"http://186.233.223.22:3120/api1/x3/erp/DIAHOMX/YVSPYT8?representation=YVSPYT8.$query&key=lt&where=CNPJ eq '{documento}'&count=500"
+    with http_sync_client() as client:
+        response = client.get(url)
+        response.raise_for_status()
+        return parser_estabelecimento(response.json())
 
 
 def remove_especial_chars(value: str) -> str:
@@ -103,7 +118,13 @@ class NFeSchema(BaseExtractedSchema):
 
     @classmethod
     def from_extracted_data(cls, data: dict) -> "NFeSchema":
-        data["estabelecimento"] = tipo_estabelecimento(data.get("cnpj_destinatario"))
+        estabelecimento = find_estabelecimento(data["cnpj_destinatario"])
+        if not estabelecimento:
+            raise EstabelecimentoNotFoundException(
+                f"Estabelecimento não encontrado para o CNPJ {data['cnpj_destinatario']}"
+            )
+
+        data["estabelecimento"] = estabelecimento
         if data.get("uf_emissor") and data.get("uf_destinatario"):
             data["same_uf"] = cls.parse_str(data.get("uf_emissor")) == cls.parse_str(
                 data.get("uf_destinatario")
