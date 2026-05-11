@@ -77,13 +77,13 @@ def resolve_front_status(
 ) -> str:
     
     # XML costuma ser mais importante
-    if xml_status:
-        return XML_TO_FRONT.get(xml_status, FrontStatus.PENDENTE)
-
     if pipeline_status:
         return PIPELINE_TO_FRONT.get(
             pipeline_status,
             FrontStatus.PENDENTE
         )
+    if xml_status:
+        return XML_TO_FRONT.get(xml_status, FrontStatus.PENDENTE)
+
 
     return FrontStatus.PENDENTE

@@ -29,6 +29,10 @@ class DivergenceEngine:
     def evaluate_valor(self, result, item) -> RuleResult:
         valor_result = Decimal(str(result["valor_unitario"]))
         valor_item = Decimal(str(item.unit_price))
+        
+        valor_result =round(valor_result, 2) 
+        valor_item =round(valor_item, 2 )
+        
 
         diff = valor_item - valor_result
 
@@ -70,6 +74,10 @@ class DivergenceEngine:
     def evaluate_quantidade(self, result, item) -> RuleResult:
         qtd_result = Decimal(result["quantidade"])
         qtd_item = Decimal(item.quantity)
+        
+        qtd_result = round(qtd_result, 3)
+        qtd_item = round(qtd_item, 3)
+        
 
         diff = qtd_item - qtd_result
 
