@@ -1,5 +1,6 @@
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.enums.xml_import_status import resolve_front_status
 from app.core.integrations.x3 import X3HttpClient
 from app.modules.tracking.repository import TrackingRepository
 from app.shared.models.tracking import DocumentTrackingModel
@@ -9,14 +10,16 @@ from app.shared.services.document_counter_service import DocumentCounterService
 
 def tracking_to_dict(tracking: DocumentTrackingModel):
     order = tracking.purchase_order.order if tracking.purchase_order else None
+    found = not tracking.purchase_order.was_created if tracking.purchase_order else None
+    status = resolve_front_status(tracking.status, tracking.xml_import.status)
     return {
         "id": tracking.id,
         "numero": tracking.xml_import.numero_nfe,
-        "status": tracking.xml_import.status.lower(),
+        "status": status,
         "serie": tracking.xml_import.serie_nfe,
         "chave": tracking.xml_import.chave_nfe,
         "pedido_erp": order,
-        "pedido_encontrado": True if order else False,
+        "pedido_encontrado": found,
         "fornecedor": tracking.xml_import.razao_social_emissor,
         "cnpj": tracking.xml_import.cnpj_emissor,
         "valor_total": tracking.xml_import.valor_total_nfe,

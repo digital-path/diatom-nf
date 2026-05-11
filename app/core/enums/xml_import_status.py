@@ -1,5 +1,14 @@
 from enum import StrEnum
 
+class FrontStatus(StrEnum):
+    PENDENTE = "pendente"
+    PROCESSANDO = "processando"
+    VALIDADO = "validado"
+    DIVERGENTE = "divergente"
+    REJEITADO = "rejeitado"
+    FINALIZADO = "finalizado"
+    COMPLETO = "completo"
+
 
 class XMLStatus(StrEnum):
     PENDENTE = "pendente"
@@ -33,3 +42,48 @@ class TipoAcao(StrEnum):
     REQUEST_REVIEW = "request_review"
     NEGOTIATE = "negotiate"
     SEARCH_MANUAL = "search_manual"
+
+
+PIPELINE_TO_FRONT = {
+    "RECEIVED": FrontStatus.PENDENTE,
+    "PARSED": FrontStatus.PROCESSANDO,
+    "ORDER_FOUND": FrontStatus.PROCESSANDO,
+    "ORDER_NOT_FOUND": FrontStatus.DIVERGENTE,
+    "ORDER_CREATED": FrontStatus.PROCESSANDO,
+    "ORDER_READY": FrontStatus.PROCESSANDO,
+    "RECEPTION_PENDING": FrontStatus.PENDENTE,
+    "RECEPTION_PROCESSING": FrontStatus.PROCESSANDO,
+    "RECEPTION_DONE": FrontStatus.PROCESSANDO,
+    "BILLING_PENDING": FrontStatus.PENDENTE,
+    "BILLING_PROCESSING": FrontStatus.PROCESSANDO,
+    "BILLING_DONE": FrontStatus.FINALIZADO,
+    "PROCESS_COMPLETED": FrontStatus.COMPLETO,
+    "ERROR": FrontStatus.REJEITADO,
+    "PRODUCT_CREATE": FrontStatus.PROCESSANDO,
+}
+
+XML_TO_FRONT = {
+    XMLStatus.PENDENTE: FrontStatus.PENDENTE,
+    XMLStatus.PROCESSANDO: FrontStatus.PROCESSANDO,
+    XMLStatus.VALIDADO: FrontStatus.VALIDADO,
+    XMLStatus.DIVERGENTE: FrontStatus.DIVERGENTE,
+    XMLStatus.REJEITADO: FrontStatus.REJEITADO,
+    XMLStatus.FINALIZADO: FrontStatus.FINALIZADO,
+}
+
+def resolve_front_status(
+    pipeline_status: str | None,
+    xml_status: XMLStatus | None,
+) -> str:
+    
+    # XML costuma ser mais importante
+    if xml_status:
+        return XML_TO_FRONT.get(xml_status, FrontStatus.PENDENTE)
+
+    if pipeline_status:
+        return PIPELINE_TO_FRONT.get(
+            pipeline_status,
+            FrontStatus.PENDENTE
+        )
+
+    return FrontStatus.PENDENTE

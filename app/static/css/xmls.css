@@ -1,5 +1,5 @@
 /* ==========================================
-   VARIÁVEIS E RESET
+   VARIAVEIS E RESET
    ========================================== */
 
 :root {
@@ -22,6 +22,14 @@
   --color-info-bg: #dbeafe;
   --color-pending: #8b5cf6;
   --color-pending-bg: #ede9fe;
+  
+  /* Novos status */
+  --color-created: #06b6d4;
+  --color-created-bg: #cffafe;
+  --color-found: #8b5cf6;
+  --color-found-bg: #ede9fe;
+  --color-complete: #059669;
+  --color-complete-bg: #d1fae5;
   
   --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
   --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
@@ -217,7 +225,7 @@ body {
 
 .summary-section {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   gap: 16px;
   margin-bottom: 24px;
 }
@@ -243,8 +251,12 @@ body {
   border-left-color: var(--color-primary);
 }
 
-.summary-card.pending {
-  border-left-color: var(--color-pending);
+.summary-card.created {
+  border-left-color: var(--color-created);
+}
+
+.summary-card.found {
+  border-left-color: var(--color-found);
 }
 
 .summary-card.success {
@@ -270,9 +282,14 @@ body {
   color: white;
 }
 
-.summary-card.pending .summary-icon {
-  background: var(--color-pending-bg);
-  color: var(--color-pending);
+.summary-card.created .summary-icon {
+  background: var(--color-created-bg);
+  color: var(--color-created);
+}
+
+.summary-card.found .summary-icon {
+  background: var(--color-found-bg);
+  color: var(--color-found);
 }
 
 .summary-card.success .summary-icon {
@@ -383,6 +400,13 @@ body {
   border-bottom: none;
 }
 
+/* Status Container */
+.status-container {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
 /* Status Badge */
 .status-badge {
   display: inline-flex;
@@ -395,6 +419,7 @@ body {
   white-space: nowrap;
 }
 
+/* Status de Validacao */
 .status-badge.pendente {
   background: var(--color-pending-bg);
   color: var(--color-pending);
@@ -410,24 +435,25 @@ body {
   color: #b45309;
 }
 
-.status-badge.rejeitado {
+.status-badge.completo {
+  background: var(--color-complete-bg);
+  color: var(--color-complete);
+}
+
+/* Status do Pedido (Principal) */
+.status-badge.criado {
+  background: var(--color-created-bg);
+  color: #0891b2;
+}
+
+.status-badge.encontrado {
+  background: var(--color-found-bg);
+  color: #7c3aed;
+}
+
+.status-badge.nao_encontrado {
   background: var(--color-error-bg);
   color: #dc2626;
-}
-
-.status-badge.processando {
-  background: var(--color-info-bg);
-  color: #2563eb;
-}
-
-.status-badge.erro {
-  background: var(--color-error-bg);
-  color: #dc2626;
-}
-
-.status-badge.finalizado {
-  background: var(--color-success-bg);
-  color: #059669;
 }
 
 /* Nota Fiscal Cell */
@@ -551,6 +577,7 @@ body {
   justify-content: space-between;
   align-items: flex-start;
   margin-bottom: 12px;
+  gap: 8px;
 }
 
 .xml-card-title {
@@ -567,6 +594,13 @@ body {
 .xml-card-fornecedor {
   font-size: 0.8rem;
   color: var(--color-text-secondary);
+}
+
+.xml-card-statuses {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: flex-end;
 }
 
 .xml-card-body {
@@ -596,6 +630,11 @@ body {
 .xml-card-value.valor {
   font-weight: 700;
   color: var(--color-primary);
+}
+
+.xml-card-value.not-found {
+  color: var(--color-error);
+  font-style: italic;
 }
 
 .xml-card-chave {
@@ -720,6 +759,12 @@ body {
    RESPONSIVE
    ========================================== */
 
+@media (max-width: 1400px) {
+  .summary-section {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
 @media (max-width: 1200px) {
   .summary-section {
     grid-template-columns: repeat(2, 1fr);
@@ -798,4 +843,3 @@ body {
     width: 100%;
   }
 }
-

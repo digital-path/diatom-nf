@@ -172,6 +172,9 @@ async def find_purchase_order(event: OutboxContext) -> None:
                         ),
                     )
                     await event.outbox_service.create(send_reception_event)
+                else:
+                    xml_import_model.status = XMLStatus.DIVERGENTE
+                    session.add(xml_import_model)
 
         # opcional: tratar quando não encontrou nenhum item
         if not match_found:

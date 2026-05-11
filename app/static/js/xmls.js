@@ -45,6 +45,7 @@ async function fetchXmls() {
       chave: xml.chave,
       pedidoErp: xml.pedido_erp,
       pedidoEncontrado: xml.pedido_encontrado,
+      pedidoCriado: xml.pedido_criado,
       fornecedor: xml.fornecedor,
       cnpj: xml.cnpj,
       valorTotal: xml.valor_total,
@@ -89,14 +90,63 @@ function formatChave(chave) {
 
 function getStatusConfig(status) {
   const configs = {
-    pendente: { label: 'Pendente', icon: 'fa-clock' },
-    validado: { label: 'Validado', icon: 'fa-check-circle' },
-    divergente: { label: 'Divergente', icon: 'fa-exclamation-triangle' },
-    rejeitado: { label: 'Rejeitado', icon: 'fa-times-circle' },
-    processando: { label: 'Processando', icon: 'fa-spinner fa-spin' },
-    finalizado: { label: 'Finalizado', icon: 'fa-check-circle' }
+    pending: {
+      label: 'Pendente',
+      icon: 'fa-clock'
+    },
+
+    processing: {
+      label: 'Processando',
+      icon: 'fa-spinner fa-spin'
+    },
+
+    waiting_human_action: {
+      label: 'Aguardando ação humana',
+      icon: 'fa-user-clock'
+    },
+
+    validated: {
+      label: 'Validado',
+      icon: 'fa-check-circle'
+    },
+
+    divergent: {
+      label: 'Divergente',
+      icon: 'fa-exclamation-triangle'
+    },
+
+    rejected: {
+      label: 'Rejeitado',
+      icon: 'fa-times-circle'
+    },
+
+    finished: {
+      label: 'Finalizado',
+      icon: 'fa-check-circle'
+    },
+
+    completed: {
+      label: 'Completo',
+      icon: 'fa-check-double'
+    },
+
+    error: {
+      label: 'Erro',
+      icon: 'fa-bug'
+    }
   };
   return configs[status] || { label: status, icon: 'fa-question-circle' };
+}
+
+function getStatusPrincipalConfig(xml) {
+  // Status baseado em pedido_criado
+  if (xml.pedidoCriado === true) {
+    return { label: 'Criado', icon: 'fa-plus-circle', class: 'criado' };
+  } else if (xml.pedidoEncontrado === true) {
+    return { label: 'Encontrado', icon: 'fa-search', class: 'encontrado' };
+  } else {
+    return { label: 'Criado', icon: 'fa-plus-circle', class: 'criado' };
+  }
 }
 
 // ==========================================
@@ -127,13 +177,20 @@ function renderTable() {
   // Renderizar tabela desktop
   tbody.innerHTML = pageData.map(xml => {
     const statusConfig = getStatusConfig(xml.status);
+    const statusPrincipal = getStatusPrincipalConfig(xml);
     return `
       <tr onclick="openXmlDetails(${xml.id})" data-id="${xml.id}">
         <td>
-          <span class="status-badge ${xml.status}">
-            <i class="fas ${statusConfig.icon}"></i>
-            ${statusConfig.label}
-          </span>
+          <div class="status-container">
+            <span class="status-badge ${statusPrincipal.class}">
+              <i class="fas ${statusPrincipal.icon}"></i>
+              ${statusPrincipal.label}
+            </span>
+            <span class="status-badge ${xml.status}">
+              <i class="fas ${statusConfig.icon}"></i>
+              ${statusConfig.label}
+            </span>
+          </div>
         </td>
         <td>
           <div class="nf-cell">
@@ -172,6 +229,7 @@ function renderTable() {
   // Renderizar cards mobile
   cardsContainer.innerHTML = pageData.map(xml => {
     const statusConfig = getStatusConfig(xml.status);
+    const statusPrincipal = getStatusPrincipalConfig(xml);
     return `
       <div class="xml-card" onclick="openXmlDetails(${xml.id})" data-id="${xml.id}">
         <div class="xml-card-header">
@@ -179,10 +237,16 @@ function renderTable() {
             <span class="xml-card-nf">${xml.numero}</span>
             <span class="xml-card-fornecedor">${xml.fornecedor}</span>
           </div>
-          <span class="status-badge ${xml.status}">
-            <i class="fas ${statusConfig.icon}"></i>
-            ${statusConfig.label}
-          </span>
+          <div class="xml-card-statuses">
+            <span class="status-badge ${statusPrincipal.class}">
+              <i class="fas ${statusPrincipal.icon}"></i>
+              ${statusPrincipal.label}
+            </span>
+            <span class="status-badge ${xml.status}">
+              <i class="fas ${statusConfig.icon}"></i>
+              ${statusConfig.label}
+            </span>
+          </div>
         </div>
         <div class="xml-card-body">
           <div class="xml-card-item">
