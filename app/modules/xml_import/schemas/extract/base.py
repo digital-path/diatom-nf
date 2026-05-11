@@ -23,9 +23,7 @@ class BaseExtractedSchema(BaseSchema):
         if value is None:
             return None
 
-        decimal_value = Decimal(str(value))
-
-        return decimal_value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        return Decimal(str(value))
 
     @classmethod
     def parse_datetime(cls, value: Any) -> datetime | None:

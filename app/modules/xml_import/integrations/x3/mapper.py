@@ -84,7 +84,7 @@ def build_ypth_from_purchase_orders(
             item.match_result.codigo_tributario_cofins
         )
         SubElement(lin, "FLD", NAME="XQORIGEMICMS").text = transform_xml(
-            item.match_result.origem_icms
+            item.match_result.origem_icms or "0"
         )
         SubElement(lin, "FLD", NAME="XQVARCFOP").text = transform_xml(
             item.match_result.variacao_codigo_fiscal
