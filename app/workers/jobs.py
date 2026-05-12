@@ -43,9 +43,9 @@ from app.workers.util import backoff_seconds
 
 
 def write_log(xml_request: str, xml_response: str):
-    with open("xml_request.xml", "w") as f:
+    with open("reception_request.xml", "w") as f:
         f.write(xml_request)
-    with open("xml_response.xml", "w") as f:
+    with open("reception_response.xml", "w") as f:
         f.write(xml_response)
 
 
@@ -506,6 +506,7 @@ async def billing_created(event: OutboxContext) -> None:
         items=tracking_model.xml_import.items,
         codigo_recepcao=tracking_model.reception.reception_code,
         estabelecimento=tracking_model.xml_import.estabelecimento,
+        codigo_operacao=tracking_model.purchase_order.operacao_fiscal,
     )
     xml = map_purchase_order_to_x3_xml(xml_object, public_name="YPIH")
     result = await billing_service.create_billing(xml)

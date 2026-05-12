@@ -10,7 +10,7 @@ from app.shared.services.document_counter_service import DocumentCounterService
 
 def tracking_to_dict(tracking: DocumentTrackingModel):
     order = tracking.purchase_order.order if tracking.purchase_order else None
-    found = not tracking.purchase_order.was_created if tracking.purchase_order else None
+    found = not tracking.purchase_order.was_created if tracking.purchase_order else False
     status = resolve_front_status(tracking.status, tracking.xml_import.status)
     return {
         "id": tracking.id,

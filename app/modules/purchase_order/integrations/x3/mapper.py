@@ -94,9 +94,9 @@ def build_ypih_from_invoice(
     *,
     invoice,
     estabelecimento: str,
+    codigo_operacao: str,
     tipo: str = "2",
     tipo_fatura: str = "NFE",
-    codigo_operacao: str = "131",
     obsadic: str = "",
 ) -> str:
     param = Element("PARAM")

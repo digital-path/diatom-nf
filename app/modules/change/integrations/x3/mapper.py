@@ -262,5 +262,5 @@ class SageX3RunHandler:
             logger.error(f"Erro na resposta do X3: STATRET={statret}, MSGRET={msgret}")
         else:
             logger.info(f"Resposta do X3: STATRET={statret}, MSGRET={msgret}")
-        with open("run_response.xml", "w", encoding="utf-8") as f:
+        with open("change_response.xml", "w", encoding="utf-8") as f:
             f.write(response.text)

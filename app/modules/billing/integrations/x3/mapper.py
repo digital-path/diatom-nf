@@ -68,7 +68,7 @@ def build_ypih_from_invoice(
     estabelecimento: str,
     tipo: str = "2",
     tipo_fatura: str = "NFE",
-    codigo_operacao: str = "131",
+    codigo_operacao: str,
     obsadic: str = "",
 ) -> str:
     param = Element("PARAM")
@@ -93,11 +93,20 @@ def build_ypih_from_invoice(
         SubElement(lin, "FLD", NAME="NUMORI").text = to_text(codigo_recepcao)
         # SubElement(lin, "FLD", NAME="LINORI").text = to_text(item.match_result.linha)
         SubElement(lin, "FLD", NAME="LINORI").text = to_text(i * 1000)
-        SubElement(lin, "FLD", NAME="XQCFOP").text = to_text(item.match_result.codigo_fiscal)
+        SubElement(lin, "FLD", NAME="XQCFOP").text = to_text(
+            item.match_result.codigo_fiscal
+        )
+        SubElement(lin, "FLD", NAME="XQVARCFOP").text = to_text(
+            item.match_result.variacao_codigo_fiscal
+        )
         SubElement(lin, "FLD", NAME="XQCSTICMS").text = to_text(
             item.match_result.codigo_tributario_icms
         )
-        SubElement(lin, "FLD", NAME="XQORIGEMICMS").text = to_text(item.match_result.origem_icms) if item.match_result.origem_icms else "0"
+        SubElement(lin, "FLD", NAME="XQORIGEMICMS").text = (
+            to_text(item.match_result.origem_icms)
+            if item.match_result.origem_icms
+            else "0"
+        )
         SubElement(lin, "FLD", NAME="XQCSTIPI").text = to_text(
             item.match_result.codigo_tributario_ipi
         )
@@ -108,7 +117,11 @@ def build_ypih_from_invoice(
             item.match_result.codigo_tributario_cofins
         )
 
+    # grp = SubElement(param, "GRP", ID="PIH4_5") # Não está funcionando quando manda
+
+    # SubElement(grp, "FLD", NAME="TOTLINAMT").text = to_text(item.total_price)
     SubElement(param, "FLD", NAME="OBSADIC").text = obsadic
+
 
     return tostring(param, encoding="utf-8", xml_declaration=False).decode()
 
