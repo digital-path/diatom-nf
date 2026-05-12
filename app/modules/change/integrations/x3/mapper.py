@@ -6,7 +6,7 @@ from app.core.integrations.x3 import X3HttpClient
 from app.modules.change.integrations.x3.parser import extract_statret_msgret
 from app.modules.xml_import.integrations.x3.util import to_text
 
-from .xml import xml_update_template, xml_delete_num_1_template
+from .xml import xml_update_template, xml_delete_num_1_template, xml_run_iva
 from app.core.config import settings
 from app.core.logging import logger
 
@@ -252,7 +252,7 @@ class SageX3RunHandler:
 
     def to_string(self) -> str:
         return etree.tostring(self.root, pretty_print=True, encoding="UTF-8").decode()
-    
+
     async def send_request(self):
         response = await self.client.post_run(
             url=settings.x3_base_send_url, payload=self.to_string()
@@ -264,3 +264,212 @@ class SageX3RunHandler:
             logger.info(f"Resposta do X3: STATRET={statret}, MSGRET={msgret}")
         with open("change_response.xml", "w", encoding="utf-8") as f:
             f.write(response.text)
+
+
+class SageX3ValidateInvoiceHandler:
+    def __init__(self, client: X3HttpClient = None):
+        self.xml_str = xml_run_iva
+        self.client = client
+
+        self.parser = etree.XMLParser(
+            recover=True,
+            remove_blank_text=True,
+        )
+
+        self.root = etree.fromstring(
+            self.xml_str.encode(),
+            parser=self.parser,
+        )
+
+        self.namespaces = {
+            "soapenv": "http://schemas.xmlsoap.org/soap/envelope/",
+            "wss": "http://www.adonix.com/WSS",
+            "xsd": "http://www.w3.org/2001/XMLSchema",
+            "xsi": "http://www.w3.org/2001/XMLSchema-instance",
+        }
+
+        self._internal_root = None
+
+    # -------------------------
+    # SOAP (EXTERNO)
+    # -------------------------
+
+    def get_public_name(self) -> Optional[str]:
+        node = self.root.find(
+            ".//wss:run/publicName",
+            self.namespaces,
+        )
+
+        return node.text if node is not None else None
+
+    def set_public_name(self, value: str):
+        node = self.root.find(
+            ".//wss:run/publicName",
+            self.namespaces,
+        )
+
+        if node is not None:
+            node.text = value
+
+    def get_request_config(self) -> Optional[str]:
+        node = self.root.find(
+            ".//requestConfig",
+            self.namespaces,
+        )
+
+        return node.text if node is not None else None
+
+    # -------------------------
+    # XML INTERNO (CDATA)
+    # -------------------------
+
+    def _get_internal_xml_root(self):
+        if self._internal_root is not None:
+            return self._internal_root
+
+        node = self.root.find(
+            ".//inputXml",
+            self.namespaces,
+        )
+
+        if node is None or not node.text:
+            return None
+
+        internal_xml = node.text.strip()
+
+        # segurança para CDATA serializado como string
+        if internal_xml.startswith("<![CDATA["):
+            internal_xml = internal_xml.replace("<![CDATA[", "").replace("]]>", "")
+
+        self._internal_root = etree.fromstring(
+            internal_xml.encode(),
+            parser=self.parser,
+        )
+
+        return self._internal_root
+
+    def get_fields(self) -> dict:
+        root = self._get_internal_xml_root()
+
+        if root is None:
+            return {}
+
+        result = {}
+
+        for fld in root.findall(".//FLD"):
+            name = fld.get("NAME")
+            result[name] = fld.text
+
+        return result
+
+    def get_field(self, name: str) -> Optional[str]:
+        root = self._get_internal_xml_root()
+
+        if root is None:
+            return None
+
+        for fld in root.findall(".//FLD"):
+            if fld.get("NAME") == name:
+                return fld.text
+
+        return None
+
+    def set_field(self, name: str, value: str):
+        root = self._get_internal_xml_root()
+
+        if root is None:
+            return
+
+        for fld in root.findall(".//FLD"):
+            if fld.get("NAME") == name:
+                fld.text = value
+                self._update_internal_xml(root)
+                return
+
+        # cria caso não exista
+        grp = root.find(".//GRP")
+
+        if grp is not None:
+            new_fld = etree.Element("FLD", NAME=name)
+            new_fld.text = value
+            grp.append(new_fld)
+
+        self._update_internal_xml(root)
+
+    def set_invoice(self, invoice_number: str):
+        self.set_field("FATCOMPRA", invoice_number)
+
+    def get_invoice(self) -> Optional[str]:
+        return self.get_field("FATCOMPRA")
+
+    # -------------------------
+    # UPDATE CDATA
+    # -------------------------
+
+    def _update_internal_xml(self, new_root):
+        self._internal_root = new_root
+
+        node = self.root.find(
+            ".//inputXml",
+            self.namespaces,
+        )
+
+        new_xml_str = etree.tostring(
+            new_root,
+            pretty_print=True,
+            encoding="UTF-8",
+        ).decode()
+
+        node.text = CDATA(new_xml_str)
+
+    # -------------------------
+    # OUTPUT FINAL
+    # -------------------------
+
+    def to_string(self) -> str:
+    # garante que inputXml esteja em CDATA
+        if self._internal_root is not None:
+            self._update_internal_xml(self._internal_root)
+
+        return etree.tostring(
+            self.root,
+            pretty_print=True,
+            encoding="UTF-8",
+        ).decode()
+
+    async def send_request(self):
+
+        payload = self.to_string()
+
+        with open(
+            "validate_invoice_request.xml",
+            "w",
+            encoding="utf-8",
+        ) as f:
+            f.write(payload)
+        response = await self.client.post_run(
+            url=settings.x3_base_send_url,
+            payload=payload,
+        )
+
+        # statret, msgret = extract_statret_msgret(response.text)
+
+        # if statret != 2:
+        #     logger.error(
+        #         f"Erro na resposta do X3: "
+        #         f"STATRET={statret}, MSGRET={msgret}"
+        #     )
+        # else:
+        #     logger.info(
+        #         f"Resposta do X3: "
+        #         f"STATRET={statret}, MSGRET={msgret}"
+        #     )
+
+        with open(
+            "validate_invoice_response.xml",
+            "w",
+            encoding="utf-8",
+        ) as f:
+            f.write(response.text)
+
+        return response

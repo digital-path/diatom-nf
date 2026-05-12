@@ -12,6 +12,7 @@ from app.modules.billing.service import BillingService
 from app.modules.change.integrations.x3.mapper import (
     SageX3RunHandler,
     SageX3SOAPHandler,
+    SageX3ValidateInvoiceHandler,
 )
 from app.modules.outbox.decorators import OutboxContext, outbox_job
 from app.modules.outbox.schemas.db_schema import OutboxEventCreate, OutBoxPayload
@@ -482,6 +483,8 @@ async def billing_created(event: OutboxContext) -> None:
     client = event.x3_client
     tracking_model = event.tracking_model
     billing_service = BillingService(session=session, client=client)
+    sage_iva = SageX3ValidateInvoiceHandler(client=client)
+    await sage_iva.send_request()
 
     faturamento = await billing_service.verify_billing(
         reception_code=tracking_model.reception.reception_code
@@ -516,6 +519,8 @@ async def billing_created(event: OutboxContext) -> None:
         )
         event.tracking_model.status = FiscalDocumentStatus.PROCESS_COMPLETED
         session.add(event.tracking_model)
+        
+        
     else:
         logger.error("Failed to create billing")
         raise Exception("Failed to create billing")
