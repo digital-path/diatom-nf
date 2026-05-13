@@ -1,5 +1,5 @@
 import asyncio
-from time import sleep
+from asyncio import sleep
 
 import sqlalchemy
 
@@ -235,6 +235,8 @@ async def receipt_created(event: OutboxContext) -> None:
     client = event.x3_client
 
     tracking_model = event.tracking_model
+    
+    await sleep(2)
 
     order = tracking_model.purchase_order.order
 

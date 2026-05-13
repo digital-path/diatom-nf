@@ -223,7 +223,10 @@ def outbox_job(
                     return
 
                 finally:
-                    await session.commit()
+                    try:
+                        await session.commit()
+                    except Exception as e:
+                        logger.error(f"Erro ao commitar transação: {e}")
 
         return wrapper
 

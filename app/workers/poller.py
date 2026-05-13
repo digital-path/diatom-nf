@@ -80,9 +80,9 @@ async def check_outbox():
             if not claimed:
                 continue
 
+            logger.info(f"Claimed event '{event.id}' (type={event.event_type})")
             # ✅ commit do claim ANTES de enfileirar
             await session.commit()
-            logger.info(f"Claimed event '{event.id}' (type={event.event_type})")
 
             domain_queue.enqueue(
                 job_cfg.fn,
