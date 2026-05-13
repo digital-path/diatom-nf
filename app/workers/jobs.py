@@ -50,7 +50,7 @@ def write_log(xml_request: str, xml_response: str):
         f.write(xml_response)
 
 
-semaphore = asyncio.Semaphore(10)  # limite de concorrência
+semaphore = asyncio.Semaphore(5)  # limite de concorrência
 
 
 @outbox_job(backoff_seconds=backoff_seconds)
@@ -477,53 +477,90 @@ async def order_created(event: OutboxContext) -> None:
 @outbox_job(backoff_seconds=backoff_seconds)
 async def billing_created(event: OutboxContext) -> None:
     evento = event.event
+
     logger.info(f"A função billing_created foi chamada para o evento {evento.id}")
 
     session = event.session
     client = event.x3_client
     tracking_model = event.tracking_model
-    billing_service = BillingService(session=session, client=client)
+
+    billing_service = BillingService(
+        session=session,
+        client=client,
+    )
+
     sage_iva = SageX3ValidateInvoiceHandler(client=client)
-    await sage_iva.send_request()
 
     faturamento = await billing_service.verify_billing(
         reception_code=tracking_model.reception.reception_code
     )
-    has_faturamento = hasattr(tracking_model.billing, "numero_faturamento")
-    if faturamento or has_faturamento:
-        logger.info(
-            "Faturamento encontrado ou já existe um faturamento associado, verificando se é necessário salvar"
-        )
-        if faturamento and not has_faturamento:
-            logger.info("Faturamento encontrado, salvando")
-            await billing_service.save_billing(
-                tracking_id=tracking_model.id, numero_faturamento=faturamento
-            )
-        logger.info("Faturamento já existe, pulando criação")
-        event.tracking_model.status = FiscalDocumentStatus.PROCESS_COMPLETED
-        session.add(event.tracking_model)
-        return
 
-    xml_object = build_ypih_from_invoice(
-        invoice=tracking_model.xml_import,
-        items=tracking_model.xml_import.items,
-        codigo_recepcao=tracking_model.reception.reception_code,
-        estabelecimento=tracking_model.xml_import.estabelecimento,
-        codigo_operacao=tracking_model.purchase_order.operacao_fiscal,
+    billing_exists = hasattr(
+        tracking_model.billing,
+        "numero_faturamento",
     )
-    xml = map_purchase_order_to_x3_xml(xml_object, public_name="YPIH")
-    result = await billing_service.create_billing(xml)
-    if result:
+
+    # ---------------------------------------------------------
+    # Já existe no banco local
+    # ---------------------------------------------------------
+    if billing_exists:
+        logger.info("Faturamento já associado ao tracking")
+
+        faturamento = tracking_model.billing.numero_faturamento
+
+    # ---------------------------------------------------------
+    # Existe no X3 mas não localmente
+    # ---------------------------------------------------------
+    elif faturamento:
+        logger.info("Faturamento encontrado no X3, salvando localmente")
+
         await billing_service.save_billing(
-            tracking_id=tracking_model.id, numero_faturamento=result
+            tracking_id=tracking_model.id,
+            numero_faturamento=faturamento,
         )
-        event.tracking_model.status = FiscalDocumentStatus.PROCESS_COMPLETED
-        session.add(event.tracking_model)
-        
-        
+
+    # ---------------------------------------------------------
+    # Precisa criar
+    # ---------------------------------------------------------
     else:
-        logger.error("Failed to create billing")
-        raise Exception("Failed to create billing")
+        logger.info("Criando faturamento")
+
+        xml_object = build_ypih_from_invoice(
+            invoice=tracking_model.xml_import,
+            items=tracking_model.xml_import.items,
+            codigo_recepcao=tracking_model.reception.reception_code,
+            estabelecimento=tracking_model.xml_import.estabelecimento,
+            codigo_operacao=tracking_model.purchase_order.operacao_fiscal,
+        )
+
+        xml = map_purchase_order_to_x3_xml(
+            xml_object,
+            public_name="YPIH",
+        )
+
+        faturamento = await billing_service.create_billing(xml)
+
+        if not faturamento:
+            logger.error("Failed to create billing")
+            raise Exception("Failed to create billing")
+
+        await billing_service.save_billing(
+            tracking_id=tracking_model.id,
+            numero_faturamento=faturamento,
+        )
+
+    # ---------------------------------------------------------
+    # Atualiza status
+    # ---------------------------------------------------------
+    tracking_model.status = FiscalDocumentStatus.PROCESS_COMPLETED
+    session.add(tracking_model)
+
+    # ---------------------------------------------------------
+    # Sempre envia Sage IVA
+    # ---------------------------------------------------------
+    sage_iva.set_field("FATCOMPRA", faturamento)
+
+    await sage_iva.send_request()
 
 
 @outbox_job(backoff_seconds=backoff_seconds)

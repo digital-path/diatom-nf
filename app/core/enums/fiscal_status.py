@@ -1,7 +1,7 @@
-from enum import Enum
+from enum import StrEnum
 
 
-class FiscalDocumentStatus(str, Enum):
+class FiscalDocumentStatus(StrEnum):
     RECEIVED = "RECEIVED"
     PARSED = "PARSED"
     ORDER_FOUND = "ORDER_FOUND"
