@@ -226,6 +226,11 @@ def outbox_job(
                     try:
                         await session.commit()
                     except Exception as e:
+                        if "unique constraint failed" in str(e).lower():
+                            logger.error(
+                                f"Erro ao commitar transação (unique constraint failed): {e}"
+                            )
+
                         logger.error(f"Erro ao commitar transação: {e}")
 
         return wrapper

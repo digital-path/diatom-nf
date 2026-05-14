@@ -139,6 +139,7 @@ def build_ypih_from_invoice(
 
 
 def product_to_x3_param_xml(product_name: ProductX3Schema, tipo_produto: str) -> str:
+    """Cria o XML de envio do produto para o X3"""
     xml_paramns = mount_xml(product_name, tipo_produto=tipo_produto)
     return create_xml_envelope(
         data_xml=xml_paramns,

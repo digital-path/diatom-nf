@@ -1,10 +1,22 @@
+import re
+import unicodedata
 from urllib.parse import quote
 
 from app.core.config import settings
 
 
 def sanitize_x3(text: str) -> str:
-    return text.replace('"', "").strip()
+    text = text.upper()
+
+    text = unicodedata.normalize("NFKD", text)
+    text = "".join(c for c in text if not unicodedata.combining(c))
+
+    # remove caracteres especiais
+    text = re.sub(r'["\'`]', '', text)
+
+    # remove espaços duplicados
+    text = re.sub(r"\s+", " ", text).strip()
+    return text
 
 
 def mount_bpsupplier_url(name: str) -> str:

@@ -29,3 +29,9 @@ class EstabelecimentoNotFoundException(AppException):
 
     def __init__(self, message):
         self.message = message
+
+class ModificationAnotherCursorException(AppException):
+    """Exceção de modificação de outro cursor"""
+
+    def __init__(self, message):
+        self.message = message

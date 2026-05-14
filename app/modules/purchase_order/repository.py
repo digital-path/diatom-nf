@@ -20,6 +20,17 @@ class PurchaseOrderRepository(BaseRepository[PurchaseOrderModel]):
         # order_date: datetime,
         was_created: bool = False,
     ) -> PurchaseOrderModel:
+        
+        stmt = select(PurchaseOrderModel).where(
+            PurchaseOrderModel.order == purchase_order_data
+        )
+        with self.session.no_autoflush:
+            result = await self.session.execute(stmt)
+            purchase_order = result.scalars().first()
+        if purchase_order:
+            return purchase_order
+
+
         purchase_order = PurchaseOrderModel(
             order=purchase_order_data,
             tracking_id=tracking_id,
@@ -33,7 +44,6 @@ class PurchaseOrderRepository(BaseRepository[PurchaseOrderModel]):
             return purchase_order
 
         except IntegrityError:
-            await self.session.rollback()
             return None  # 👈 já existe
 
     async def update_lines(self, xml_import_id: int, linhas_erp: list[dict]) -> int:

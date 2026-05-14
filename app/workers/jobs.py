@@ -1,7 +1,9 @@
 import asyncio
 from asyncio import sleep
+from dataclasses import asdict
 
 import sqlalchemy
+from sqlalchemy.exc import MissingGreenlet
 
 from app.core.enums.fiscal_status import FiscalDocumentStatus
 from app.core.enums.pedido import TipoPedido
@@ -20,6 +22,9 @@ from app.modules.purchase_order.divergence_engine import DivergenceEngine
 from app.modules.purchase_order.service import PurchaseOrderService
 from app.modules.reception.integrations.x3.parser import extrair_messages_x3
 from app.modules.reception.service import ReceptionService
+from app.modules.xml_import.exceptions.exceptions import (
+    ModificationAnotherCursorException,
+)
 from app.modules.xml_import.integrations.x3.http.query import (
     get_order_by_cnpj_fornecedor,
 )
@@ -37,9 +42,10 @@ from app.modules.xml_import.service import (
     XMLImportService,
     XMLMatcher,
 )
-from app.shared.types import ItemsDict
 from app.workers.event_types import OutboxEventType
-from app.workers.schemas.app import ProductCreate, ProductRow
+
+from app.workers.helper import generic_item, process_item
+from app.workers.schemas.match import MatchExtra
 from app.workers.util import backoff_seconds
 
 
@@ -48,9 +54,6 @@ def write_log(xml_request: str, xml_response: str):
         f.write(xml_request)
     with open("reception_response.xml", "w") as f:
         f.write(xml_response)
-
-
-semaphore = asyncio.Semaphore(5)  # limite de concorrência
 
 
 @outbox_job(backoff_seconds=backoff_seconds)
@@ -65,6 +68,7 @@ async def find_purchase_order(event: OutboxContext) -> None:
     xml_import_service = XMLImportService(session=session, client=client)
     purchase_order_service = PurchaseOrderService(session=session, client=client)
     embedding_service = EmbeddingService()
+    match_result_service = MatchResultService(session=session)
     engine = DivergenceEngine()
     matcher = XMLMatcher(client=client, embedding_service=embedding_service)
 
@@ -82,24 +86,27 @@ async def find_purchase_order(event: OutboxContext) -> None:
     else:
         resultado = await matcher.match(xml_import_model, orders)
     if resultado and resultado["tipo"] == TipoPedido.UNICO:
+        logger.info("Pedido encontrado")
         tracking_model.status = FiscalDocumentStatus.ORDER_FOUND
         order = resultado["pedido"].pedido
         operacao_fiscal = resultado["pedido"].operacao_fiscal
+        logger.info(f"Operacao fiscal: {operacao_fiscal} | Pedido: {order}")
         results = await matcher.match_itens(resultado)
         xml_import_model.status = XMLStatus.VALIDADO
-        try:
-            await purchase_order_service.save_purchase_order(
-                purchase_order_data=order,
-                tracking_id=tracking_model.id,
-                was_created=False,
-                operacao_fiscal=operacao_fiscal,
-            )
-        except sqlalchemy.exc.IntegrityError as e:
-            await session.rollback()
-            logger.error(e)
+        logger.info("Salvando pedido")
+        await purchase_order_service.save_purchase_order(
+            purchase_order_data=order,
+            tracking_id=tracking_model.id,
+            was_created=False,
+            operacao_fiscal=operacao_fiscal,
+        )
+
         for result in results:
+            
             match_found = False
             status = []
+            
+                
 
             for item in xml_import_model.items:
                 item: XMLImportItems
@@ -114,7 +121,7 @@ async def find_purchase_order(event: OutboxContext) -> None:
                     if not r.equal:
                         log_msg = (
                             f"{r.tipo.value.upper()} | Item {item.id} do XML {xml_import_model.id} | "
-                            f"{r.message} | ERP: {result.get(r.tipo.value)} vs XML: {getattr(item, r.tipo.value, None)}"
+                            f"{r.message} | ERP: {getattr(result, r.tipo.value, None)} vs XML: {getattr(item, r.tipo.value, None)}"
                         )
 
                         if r.severity.name == "CRITICAL":
@@ -139,43 +146,29 @@ async def find_purchase_order(event: OutboxContext) -> None:
                 elif len(status) > 1:
                     status = [ERPStatus.DIVERGENCIA_MULTIPLA]
                     match_found = True
-
-                match_result_model = ItemMatchResult(
-                    item_id=item.id,
-                    nome=result["nome"],
-                    quantidade=result["quantidade"],
-                    valor_unitario=result["valor_unitario"],
-                    codigo_fiscal=result["codigo_fiscal"],
-                    variacao_codigo_fiscal=result["variacao_codigo_fiscal"],
-                    item_referencia=result["item_referencia"],
-                    codigo_tributario_icms=result["codigo_tributario_icms"],
-                    codigo_tributario_pis=result["codigo_tributario_pis"],
-                    codigo_tributario_cofins=result["codigo_tributario_cofins"],
-                    origem_icms=result["origem_icms"],
-                    codigo_tributario_ipi=result["codigo_tributario_ipi"],
-                    linha=int(result["linha"] / 1000),
+                    
+                
+                await match_result_service.save_match_result(
+                    item_id=item.id, data=result
                 )
-                match_result_model.status = status[0]
 
-                session.add(match_result_model)
-
-                has_critical = any(r.severity.name == "CRITICAL" for r in results_eval)
-                if not has_critical:
-                    send_reception_event = OutboxEventCreate(
-                        aggregate_type="tracking_model",
-                        aggregate_id=event.tracking_model.id,
-                        enqued_by="find_purchase_order",
-                        tracking_id=event.tracking_model.id,
-                        event_type=OutboxEventType.RECEIPT_CREATED,
-                        payload=OutBoxPayload(
-                            quotation_id=event.tracking_model.id,
-                            quotation_number=event.tracking_model.tracking_code,
-                        ),
-                    )
-                    await event.outbox_service.create(send_reception_event)
-                else:
-                    xml_import_model.status = XMLStatus.DIVERGENTE
-                    session.add(xml_import_model)
+            has_critical = any(r.severity.name == "CRITICAL" for r in results_eval)
+            if not has_critical:
+                send_reception_event = OutboxEventCreate(
+                    aggregate_type="tracking_model",
+                    aggregate_id=event.tracking_model.id,
+                    enqued_by="find_purchase_order",
+                    tracking_id=event.tracking_model.id,
+                    event_type=OutboxEventType.RECEIPT_CREATED,
+                    payload=OutBoxPayload(
+                        quotation_id=event.tracking_model.id,
+                        quotation_number=event.tracking_model.tracking_code,
+                    ),
+                )
+                await event.outbox_service.create(send_reception_event)
+            else:
+                xml_import_model.status = XMLStatus.DIVERGENTE
+                session.add(xml_import_model)
 
         # opcional: tratar quando não encontrou nenhum item
         if not match_found:
@@ -233,9 +226,11 @@ async def receipt_created(event: OutboxContext) -> None:
     logger.info(f"A função receipt_created foi chamada para o evento {event.event.id}")
     session = event.session
     client = event.x3_client
+    
+    breakpoint()
 
     tracking_model = event.tracking_model
-    
+
     await sleep(2)
 
     order = tracking_model.purchase_order.order
@@ -280,7 +275,7 @@ async def receipt_created(event: OutboxContext) -> None:
                     continua = True
             if not continua:
                 raise Exception(f"Erro ao criar a Recepção: {erros}")
-            sleep(5)
+            await sleep(5)
             continue
         row_update = await xml_import_service.update_lines(
             invoice_id=event.tracking_model.xml_import.id,
@@ -320,53 +315,6 @@ async def receipt_created(event: OutboxContext) -> None:
     await event.outbox_service.create(send_reception_event)
 
 
-async def process_item(
-    item,
-    purchase_order_service: PurchaseOrderService,
-    match_result_service: MatchResultService,
-    extra: ItemsDict = None,
-    linha: int = None,
-) -> ItemMatchResult:
-    async with semaphore:
-        try:
-            try:
-                product = await purchase_order_service.fetch_products(
-                    item.product_description
-                )
-            except Exception as e:
-                logger.error(f"Erro ao buscar produto: {e}")
-                product = None
-            if product:
-                product = product[0]
-                product = ProductCreate(
-                    id=item.id,
-                    quantity=item.quantity,
-                    name=product["name"],
-                    code=product["code"],
-                )
-            else:
-                product_row = ProductRow(
-                    name=item.product_description,
-                    quantity=item.quantity,
-                    unidade=item.unit,
-                )
-                product = await purchase_order_service.create_product(product_row)
-
-            extra["nome"] = product.name
-            extra["item_referencia"] = product.code
-            extra["quantidade"] = product.quantity
-            extra["valor_unitario"] = item.unit_price
-            extra["linha"] = linha if linha else None
-
-            return await match_result_service.save_match_result(
-                item_id=item.id, data=extra
-            )
-
-        except Exception as e:
-            logger.error(f"Erro ao processar item {item.id}: {e}")
-            return None
-
-
 @outbox_job(backoff_seconds=backoff_seconds)
 async def create_product(event: OutboxContext) -> None:
     """Cria os produtos para o X3
@@ -390,15 +338,15 @@ async def create_product(event: OutboxContext) -> None:
 
     operacao_fiscal = "133" if xml_import_model.same_uf else "192"
 
-    extra = {
-        "codigo_fiscal": operacao_fiscal,
-        "variacao_codigo_fiscal": None,
-        "codigo_tributario_icms": None,
-        "codigo_tributario_pis": None,
-        "codigo_tributario_cofins": None,
-        "origem_icms": None,
-        "codigo_tributario_ipi": None,
-    }
+    extra = MatchExtra(
+        codigo_fiscal=operacao_fiscal,
+        variacao_codigo_fiscal=None,
+        codigo_tributario_icms=None,
+        codigo_tributario_pis=None,
+        codigo_tributario_cofins=None,
+        origem_icms=None,
+        codigo_tributario_ipi=None,
+    )
 
     tasks = [
         process_item(item, purchase_order_service, match_result_service, extra=extra)
@@ -424,6 +372,7 @@ async def create_product(event: OutboxContext) -> None:
 
     session.add(event.tracking_model)
     await event.outbox_service.create(send_reception_event)
+    await session.commit()
 
 
 @outbox_job(backoff_seconds=backoff_seconds)
@@ -474,6 +423,7 @@ async def order_created(event: OutboxContext) -> None:
 
     session.add(event.tracking_model)
     await event.outbox_service.create(send_reception_event)
+    await session.commit()
 
 
 @outbox_job(backoff_seconds=backoff_seconds)
@@ -550,6 +500,7 @@ async def billing_created(event: OutboxContext) -> None:
             tracking_id=tracking_model.id,
             numero_faturamento=faturamento,
         )
+        await session.commit()
 
     # ---------------------------------------------------------
     # Atualiza status
@@ -585,14 +536,18 @@ async def update_order(event: OutboxContext) -> None:
     produtos = []
     tasks = [
         process_item(
-            item, purchase_order_service, match_result_service, extra=result[0], linha=i
+            item,
+            purchase_order_service,
+            match_result_service,
+            extra=result[0],
+            linha=i,
         )
         for i, item in enumerate(items, start=1)
     ]
 
     results = await asyncio.gather(*tasks, return_exceptions=True)
     produtos = [r for r in results if isinstance(r, ItemMatchResult)]
-    session.add_all(produtos)
+    await session.commit()
     xml_x3_handler = SageX3SOAPHandler(client=client)
     xml_x3_run = SageX3RunHandler(client=client)
 
@@ -607,16 +562,38 @@ async def update_order(event: OutboxContext) -> None:
 
     await xml_x3_handler.send_request()
 
-    xml_x3_run.set_field("NUMENC", order)
-    xml_x3_run.set_field("NUMLIN", "1")
 
-    await xml_x3_run.send_request()
+    items = await matcher.match_itens({"pedido": order})
+    generic = generic_item(items)
+    if generic:
+        logger.info(f"Removendo item generico:  {generic.item_referencia}")
+        xml_x3_run.set_field("NUMENC", order)
+        xml_x3_run.set_field("NUMLIN", str(generic.linha))
+        last_exception = None
+        for _ in range(20):
+            try:
+                await xml_x3_run.send_request()
+                break
 
+            except ModificationAnotherCursorException as e:
+                logger.error(f"Erro ao enviar run: {e}")
+
+                last_exception = e
+                await asyncio.sleep(5)
+
+            except Exception as e:
+                logger.error(f"Erro ao enviar run: {e}")
+                raise
+
+        else:
+            raise last_exception
+
+    await asyncio.sleep(5)
     items = await matcher.match_itens({"pedido": order})
 
     for item in items:
         await match_result_service.update_lines(
-            pohnum=order, itmref=item["item_referencia"], linha=item["linha"]
+            pohnum=order, item=item
         )
 
     send_reception_event = OutboxEventCreate(
@@ -636,3 +613,4 @@ async def update_order(event: OutboxContext) -> None:
 
     session.add(event.tracking_model)
     await event.outbox_service.create(send_reception_event)
+    await session.commit()

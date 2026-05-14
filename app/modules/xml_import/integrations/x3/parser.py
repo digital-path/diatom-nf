@@ -1,6 +1,17 @@
+from __future__ import annotations
+
 from xml.etree import ElementTree as ET
 
+from typing import TYPE_CHECKING
+
+
+
 from pydantic import BaseModel
+
+
+if TYPE_CHECKING:
+    from app.workers.schemas.match import MatchExtra
+
 
 
 class Pedidos(BaseModel):
@@ -33,27 +44,43 @@ def parser_x3_to_bpsnum(
 
 def parser_x3_to_product(
     payload: dict[str, list[dict[str, str]]],
-) -> list[dict[str, str | None]] | None:
+) -> list["MatchExtra"] | None:
+    from app.workers.schemas.match import MatchExtra
     data: list[dict[str, str]] | None = payload.get("$resources")
 
     if not data:
         return None
     return [
-        {
-            "linha": d["POPLIN"],
-            "item_referencia": d.get("ITMREF"),
-            "nome": d.get("PLMITMREF"),
-            "quantidade": d.get("QTYUOM"),
-            "valor_unitario": d.get("GROPRI"),
-            "codigo_fiscal": d.get("XQCFOP"),
-            "codigo_fornecedor": d.get("BPSNUM"),
-            "variacao_codigo_fiscal": d.get("XQVARCFOP"),
-            "codigo_tributario_icms": d.get("XQCSTICMS"),
-            "codigo_tributario_pis": d.get("XQCSTPIS"),
-            "codigo_tributario_cofins": d.get("XQCSTCOF"),
-            "origem_icms": d.get("XQORIGEMICMS"),
-            "codigo_tributario_ipi": d.get("XQCSTIPI"),
-        }
+        MatchExtra(
+            linha=d["POPLIN"],
+            item_referencia=d.get("ITMREF"),
+            nome=d.get("PLMITMREF"),
+            quantidade=d.get("QTYUOM"),
+            valor_unitario=d.get("GROPRI"),
+            codigo_fiscal=d.get("XQCFOP"),
+            codigo_fornecedor=d.get("BPSNUM"),
+            variacao_codigo_fiscal=d.get("XQVARCFOP"),
+            codigo_tributario_icms=d.get("XQCSTICMS"),
+            codigo_tributario_pis=d.get("XQCSTPIS"),
+            codigo_tributario_cofins=d.get("XQCSTCOF"),
+            origem_icms=d.get("XQORIGEMICMS"),
+            codigo_tributario_ipi=d.get("XQCSTIPI"),
+        )
+        # {
+        #     "linha": d["POPLIN"],
+        #     "item_referencia": d.get("ITMREF"),
+        #     "nome": d.get("PLMITMREF"),
+        #     "quantidade": d.get("QTYUOM"),
+        #     "valor_unitario": d.get("GROPRI"),
+        #     "codigo_fiscal": d.get("XQCFOP"),
+        #     "codigo_fornecedor": d.get("BPSNUM"),
+        #     "variacao_codigo_fiscal": d.get("XQVARCFOP"),
+        #     "codigo_tributario_icms": d.get("XQCSTICMS"),
+        #     "codigo_tributario_pis": d.get("XQCSTPIS"),
+        #     "codigo_tributario_cofins": d.get("XQCSTCOF"),
+        #     "origem_icms": d.get("XQORIGEMICMS"),
+        #     "codigo_tributario_ipi": d.get("XQCSTIPI"),
+        # }
         for d in data
     ]
 
@@ -153,6 +180,7 @@ def extrair_pthnum_e_impostos_por_poplin(soap_xml: str) -> dict[str, str] | None
         "linhas": linhas,
     }
 
+
 def parser_estabelecimento(data: dict) -> str:
     """Realiza o parser do response para pegar o codigo do estabelecimento
 
@@ -164,5 +192,5 @@ def parser_estabelecimento(data: dict) -> str:
     """
     resources = data.get("$resources")
     if not resources:
-        return 
+        return
     return resources[0].get("FCY")

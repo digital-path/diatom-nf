@@ -1,3 +1,4 @@
+from __future__ import annotations
 import asyncio
 import re
 import unicodedata
@@ -10,6 +11,7 @@ from dateutil.parser import parse
 from rapidfuzz.fuzz import token_set_ratio
 from sentence_transformers import SentenceTransformer
 from sqlalchemy.ext.asyncio import AsyncSession
+from torch import TYPE_CHECKING
 
 from app.core.config import settings
 from app.core.enums.pedido import TipoPedido
@@ -29,6 +31,9 @@ from app.modules.xml_import.repository import MatchResultRepository, XMLImportRe
 from app.modules.xml_import.schemas.nfe_55_schema import NFeSchema
 from app.shared.clients.cnpj_search import search_cnpj
 from app.shared.services.base import BaseService
+
+if TYPE_CHECKING:
+    from app.workers.schemas.match import MatchExtra
 
 
 GENERIC_TERMS = {
@@ -277,8 +282,8 @@ class XMLMatcher:
             "data": pedido.data_recebimento,
             "itens": [
                 {
-                    "descricao": self._normalizar_texto(i["nome"]),
-                    "quantidade": Decimal(i["quantidade"]),
+                    "descricao": self._normalizar_texto(i.nome),
+                    "quantidade": Decimal(i.quantidade),
                 }
                 for i in data_orders
             ],
@@ -358,10 +363,7 @@ class XMLMatcher:
                 itens_pedido = [itens_pedido]
 
             for item in itens_pedido:
-                sim_fuzzy = self._similaridade(
-                    i_nf["descricao"],
-                    item["descricao"],
-                )
+                sim_fuzzy = self._similaridade( i_nf["descricao"], item["descricao"], )
                 melhor_fuzzy = max(melhor_fuzzy, sim_fuzzy)
 
                 if sim_fuzzy > Decimal("0.4"):
@@ -371,9 +373,7 @@ class XMLMatcher:
                     )
                     melhor_semantico = max(melhor_semantico, sim_sem)
 
-                logger.info(
-                    f"Item '{i_nf['descricao']}' → fuzzy: {melhor_fuzzy:.2%}, semântico: {melhor_semantico:.2%}"
-                )
+                logger.info( f"Item '{i_nf['descricao']}' → fuzzy: {melhor_fuzzy:.2%}, semântico: {melhor_semantico:.2%}" )
 
                 # 🔥 early stop (performance)
                 if melhor_fuzzy >= Decimal("0.7") or melhor_semantico >= Decimal(
@@ -484,7 +484,7 @@ class XMLMatcher:
                 "confianca": Decimal(1),
             }
 
-    async def match_itens(self, resultado):
+    async def match_itens(self, resultado) -> list[MatchExtra]:
         pedido = resultado["pedido"]
         if isinstance(pedido, str):
             numero_pedido = pedido
@@ -506,6 +506,7 @@ class XMLMatcher:
         similaridade = self._itens_batem([item_nf], item_pedido)
 
         if similaridade:
+            logger.info(f"Match direto 1x1, similaridade: {similaridade}")
             return True
 
         # valida quantidade (opcional mas recomendado)
@@ -521,11 +522,10 @@ class MatchResultService(BaseService):
         super().__init__(session, client)
         self.repo = MatchResultRepository(session)
 
-    async def save_match_result(self, item_id: int, data: dict):
+    async def save_match_result(self, item_id: int, data: MatchExtra):
         return await self.repo.save_match_result(item_id, data)
 
-    async def update_lines(self, pohnum: str, itmref: str, linha: int) -> int:
-        if int(linha) > 999:
-            logger.warning(f"Linha {linha} é maior que 999, ajustando para 999")
-            linha = int(linha / 1000) 
-        return await self.repo.update_lines(pohnum=pohnum, itmref=itmref, linha=linha)
+    async def update_lines(self, pohnum: str, item: MatchExtra) -> int:
+        if int(item.linha) > 999:
+            linha = int(item.linha / 1000) 
+        return await self.repo.update_lines(pohnum=pohnum, item=item)

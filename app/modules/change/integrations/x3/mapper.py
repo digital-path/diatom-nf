@@ -4,6 +4,7 @@ from typing import Optional
 
 from app.core.integrations.x3 import X3HttpClient
 from app.modules.change.integrations.x3.parser import extract_statret_msgret
+from app.modules.xml_import.exceptions.exceptions import ModificationAnotherCursorException
 from app.modules.xml_import.integrations.x3.util import to_text
 
 from .xml import xml_update_template, xml_delete_num_1_template, xml_run_iva
@@ -260,6 +261,8 @@ class SageX3RunHandler:
         statret, msgret = extract_statret_msgret(response.text)
         if statret != 2:
             logger.error(f"Erro na resposta do X3: STATRET={statret}, MSGRET={msgret}")
+            if "curso num outro posto" in msgret.lower():
+                raise ModificationAnotherCursorException(msgret)
         else:
             logger.info(f"Resposta do X3: STATRET={statret}, MSGRET={msgret}")
         with open("change_response.xml", "w", encoding="utf-8") as f:

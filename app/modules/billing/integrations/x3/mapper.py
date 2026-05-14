@@ -1,15 +1,18 @@
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import datetime
 import re
 from xml.etree.ElementTree import Element, SubElement, tostring
 
 from app.core.soap.envelope import create_xml_envelope
 from app.modules.xml_import.integrations.x3.util import to_text
-from app.modules.xml_import.model import XMLImportItems, XMLImportModel
 
 from xml.etree import ElementTree as ET
 
+if TYPE_CHECKING:
+    from app.modules.xml_import.model import XMLImportItems, XMLImportModel
 
 def extrair_codigo_faturamento(soap_xml: str) -> str | None:
     """
@@ -62,8 +65,8 @@ def extrair_codigo_faturamento(soap_xml: str) -> str | None:
 
 def build_ypih_from_invoice(
     *,
-    invoice: XMLImportModel,
-    items: list[XMLImportItems],
+    invoice: "XMLImportModel",
+    items: list["XMLImportItems"],
     codigo_recepcao: str,
     estabelecimento: str,
     tipo: str = "2",

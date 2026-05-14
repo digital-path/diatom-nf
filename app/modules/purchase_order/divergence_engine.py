@@ -2,6 +2,8 @@ from dataclasses import dataclass
 from decimal import Decimal
 from enum import Enum
 
+from app.workers.schemas.match import MatchExtra
+
 
 class Severity(Enum):
     INFO = "info"
@@ -26,8 +28,8 @@ class RuleResult:
 
 
 class DivergenceEngine:
-    def evaluate_valor(self, result, item) -> RuleResult:
-        valor_result = Decimal(str(result["valor_unitario"]))
+    def evaluate_valor(self, result: MatchExtra, item) -> RuleResult:
+        valor_result = Decimal(str(result.valor_unitario))
         valor_item = Decimal(str(item.unit_price))
         
         valor_result =round(valor_result, 2) 
@@ -71,8 +73,8 @@ class DivergenceEngine:
             message=f"Valor maior: {abs(diff)} a mais (necessita aprovação)",
         )
 
-    def evaluate_quantidade(self, result, item) -> RuleResult:
-        qtd_result = Decimal(result["quantidade"])
+    def evaluate_quantidade(self, result: MatchExtra, item) -> RuleResult:
+        qtd_result = Decimal(result.quantidade)
         qtd_item = Decimal(item.quantity)
         
         qtd_result = round(qtd_result, 3)

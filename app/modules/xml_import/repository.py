@@ -1,4 +1,4 @@
-from typing import Mapping
+from typing import TYPE_CHECKING, Mapping
 
 from sqlalchemy import select, update
 from sqlalchemy.orm import selectinload
@@ -11,7 +11,11 @@ from app.modules.xml_import.schemas.nfe_55_schema import NFeSchema
 from app.shared.models.tracking import DocumentTrackingModel
 from app.shared.repositories.repository import BaseRepository
 
-from app.core.logging import logger
+from dataclasses import asdict
+
+
+if TYPE_CHECKING:
+    from app.workers.schemas.match import MatchExtra
 
 
 class XMLImportRepository(BaseRepository[XMLImportModel]):
@@ -131,23 +135,27 @@ class MatchResultRepository(BaseRepository[ItemMatchResult]):
     def __init__(self, session):
         super().__init__(session, ItemMatchResult)
 
-    async def save_match_result(self, item_id: int, data: dict) -> ItemMatchResult:
-        data.pop("codigo_fornecedor", None)
+    async def save_match_result(
+        self, item_id: int, data: "MatchExtra"
+    ) -> ItemMatchResult:
+        # verifica se já existe um registro para esse item_id
 
-        # with self.session.no_autoflush:
-        #     select_stmt = select(ItemMatchResult).where(ItemMatchResult.item_id == item_id)
-        #     result = await self.session.execute(select_stmt)
-        #     existing = result.scalars().first()
-        # if existing:
-        #     logger.info(f"MatchResult for item_id {item_id} already exists")
-        #     return existing
+        stmt = (
+            select(ItemMatchResult)
+            .where(ItemMatchResult.item_id == item_id)
+            .where(ItemMatchResult.item_referencia == data.item_referencia)
+        )
+        with self.session.no_autoflush:
+            result = await self.session.execute(stmt)
+            item_match_result = result.scalars().first()
+        if item_match_result:
+            return item_match_result
 
-        # logger.info(f"Saving MatchResult for item_id {item_id}")
-
-        obj = ItemMatchResult(item_id=item_id, **data)
+        extra = asdict(data)
+        extra.pop("codigo_fornecedor", None)
+        obj = ItemMatchResult(item_id=item_id, **extra)
         self.session.add(obj)
-
-        return obj  # sem flush aqui
+        return obj
 
     async def find_match_result_by_api(
         self,
@@ -165,32 +173,25 @@ class MatchResultRepository(BaseRepository[ItemMatchResult]):
                 ItemMatchResult.item_referencia == itmref,
             )
         )
-
-        result = await self.session.execute(stmt)
-        return result.scalar_one_or_none()
+        with self.session.no_autoflush:
+            result = await self.session.execute(stmt)
+            return result.scalar_one_or_none()
 
     async def update_lines(
         self,
         pohnum: str,
-        itmref: str,
+        item: MatchExtra,
         linha: int,
     ) -> None:
         """
         Atualiza o campo 'linha' de um ItemMatchResult.
-
-        :param session: sessão async do SQLAlchemy
-        :param item_id: id do XMLImportItems
-        :param nova_linha: novo valor da linha (ex: 1000, 2000...)
-        :param item_referencia: opcional, para garantir unicidade
         """
 
-        item = await self.find_match_result_by_api(pohnum, itmref)
-        if not item:
-            breakpoint()
+        model = await self.find_match_result_by_api(pohnum, item.item_referencia)
+        if not model:
             raise ValueError("Item não encontrado")
 
-        item.linha = linha
-        logger.info(
-            f"Atualizando linha do ItemMatchResult itemref {itmref} para {linha}"
-        )
+        for key, value in asdict(item).items():
+            setattr(model, key, value)
+        model.linha = linha
         return item
