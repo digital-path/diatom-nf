@@ -153,6 +153,10 @@ class MatchResultRepository(BaseRepository[ItemMatchResult]):
 
         extra = asdict(data)
         extra.pop("codigo_fornecedor", None)
+        linha = extra.get("linha", None)
+        if linha and int(linha) > 999:
+            linha = int(linha / 1000)
+            extra["linha"] = linha
         obj = ItemMatchResult(item_id=item_id, **extra)
         self.session.add(obj)
         return obj

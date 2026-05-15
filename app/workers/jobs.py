@@ -1,9 +1,7 @@
 import asyncio
 from asyncio import sleep
 from dataclasses import asdict
-
-import sqlalchemy
-from sqlalchemy.exc import MissingGreenlet
+from decimal import Decimal
 
 from app.core.enums.fiscal_status import FiscalDocumentStatus
 from app.core.enums.pedido import TipoPedido
@@ -56,6 +54,43 @@ def write_log(xml_request: str, xml_response: str):
         f.write(xml_response)
 
 
+def _find_best_xml_item(
+    result: MatchExtra, items: list[XMLImportItems], matcher: XMLMatcher
+):
+    best_item = None
+    best_score = 0
+    result_data = asdict(result)
+
+    for item in items:
+        score = 0
+
+        try:
+            if matcher.same_item(
+                result=result_data, item=item, threshold=Decimal("0.65")
+            ):
+                score += 4
+        except Exception:
+            pass
+
+        try:
+            if matcher.same_value(result=result_data, item=item):
+                score += 2
+        except Exception:
+            pass
+
+        try:
+            if matcher.same_quantity(result=result_data, item=item):
+                score += 2
+        except Exception:
+            pass
+
+        if score > best_score:
+            best_item = item
+            best_score = score
+
+    return best_item if best_score else None
+
+
 @outbox_job(backoff_seconds=backoff_seconds)
 async def find_purchase_order(event: OutboxContext) -> None:
 
@@ -101,74 +136,80 @@ async def find_purchase_order(event: OutboxContext) -> None:
             operacao_fiscal=operacao_fiscal,
         )
 
-        for result in results:
-            
-            match_found = False
+        match_found = False
+        all_rule_results = []
+        unmatched_items = sorted(
+            xml_import_model.items, key=lambda xml_item: xml_item.id
+        )
+
+        for index, result in enumerate(
+            sorted(results or [], key=lambda row: row.linha or 0)
+        ):
+            item = _find_best_xml_item(result, unmatched_items, matcher)
+
+            if item is None and index < len(unmatched_items):
+                item = unmatched_items[index]
+
+            if item is None:
+                logger.warning(
+                    f"Nenhum item do XML {xml_import_model.id} encontrado para o item ERP {result.item_referencia}"
+                )
+                continue
+
+            unmatched_items.remove(item)
+            match_found = True
+
+            value_result = engine.evaluate_valor(result, item)
+            qty_result = engine.evaluate_quantidade(result, item)
+            results_eval = [value_result, qty_result]
+            all_rule_results.extend(results_eval)
+
             status = []
-            
-                
+            for r in results_eval:
+                if r.equal:
+                    continue
 
-            for item in xml_import_model.items:
-                item: XMLImportItems
-
-                value_result = engine.evaluate_valor(result, item)
-                qty_result = engine.evaluate_quantidade(result, item)
-
-                results_eval = [value_result, qty_result]
-                status = []
-
-                for r in results_eval:
-                    if not r.equal:
-                        log_msg = (
-                            f"{r.tipo.value.upper()} | Item {item.id} do XML {xml_import_model.id} | "
-                            f"{r.message} | ERP: {getattr(result, r.tipo.value, None)} vs XML: {getattr(item, r.tipo.value, None)}"
-                        )
-
-                        if r.severity.name == "CRITICAL":
-                            logger.error(log_msg)
-                        elif r.severity.name == "WARNING":
-                            logger.warning(log_msg)
-                        else:
-                            logger.info(log_msg)
-
-                        # 🔥 aqui você usa o status vindo da regra
-                        status.append(ERPStatus[r.status])
-
-                # sem divergência
-                if all(r.equal for r in results_eval):
-                    logger.info(
-                        f"Item {item.id} do XML {xml_import_model.id} sem divergência"
-                    )
-                    status = [ERPStatus.SEM_DIVERGENCIA]
-                    match_found = True
-
-                # múltiplas divergências
-                elif len(status) > 1:
-                    status = [ERPStatus.DIVERGENCIA_MULTIPLA]
-                    match_found = True
-                    
-                
-                await match_result_service.save_match_result(
-                    item_id=item.id, data=result
+                log_msg = (
+                    f"{r.tipo.value.upper()} | Item {item.id} do XML {xml_import_model.id} | "
+                    f"{r.message} | ERP: {getattr(result, r.tipo.value, None)} vs XML: {getattr(item, r.tipo.value, None)}"
                 )
 
-            has_critical = any(r.severity.name == "CRITICAL" for r in results_eval)
-            if not has_critical:
-                send_reception_event = OutboxEventCreate(
-                    aggregate_type="tracking_model",
-                    aggregate_id=event.tracking_model.id,
-                    enqued_by="find_purchase_order",
-                    tracking_id=event.tracking_model.id,
-                    event_type=OutboxEventType.RECEIPT_CREATED,
-                    payload=OutBoxPayload(
-                        quotation_id=event.tracking_model.id,
-                        quotation_number=event.tracking_model.tracking_code,
-                    ),
+                if r.severity.name == "CRITICAL":
+                    logger.error(log_msg)
+                elif r.severity.name == "WARNING":
+                    logger.warning(log_msg)
+                else:
+                    logger.info(log_msg)
+
+                status.append(ERPStatus[r.status])
+
+            if all(r.equal for r in results_eval):
+                logger.info(
+                    f"Item {item.id} do XML {xml_import_model.id} sem divergência"
                 )
-                await event.outbox_service.create(send_reception_event)
-            else:
-                xml_import_model.status = XMLStatus.DIVERGENTE
-                session.add(xml_import_model)
+                status = [ERPStatus.SEM_DIVERGENCIA]
+            elif len(status) > 1:
+                status = [ERPStatus.DIVERGENCIA_MULTIPLA]
+
+            await match_result_service.save_match_result(item_id=item.id, data=result)
+
+        has_critical = any(r.severity.name == "CRITICAL" for r in all_rule_results)
+        if not has_critical:
+            send_reception_event = OutboxEventCreate(
+                aggregate_type="tracking_model",
+                aggregate_id=event.tracking_model.id,
+                enqued_by="find_purchase_order",
+                tracking_id=event.tracking_model.id,
+                event_type=OutboxEventType.RECEIPT_CREATED,
+                payload=OutBoxPayload(
+                    quotation_id=event.tracking_model.id,
+                    quotation_number=event.tracking_model.tracking_code,
+                ),
+            )
+            await event.outbox_service.create(send_reception_event)
+        else:
+            xml_import_model.status = XMLStatus.DIVERGENTE
+            session.add(xml_import_model)
 
         # opcional: tratar quando não encontrou nenhum item
         if not match_found:
@@ -226,8 +267,7 @@ async def receipt_created(event: OutboxContext) -> None:
     logger.info(f"A função receipt_created foi chamada para o evento {event.event.id}")
     session = event.session
     client = event.x3_client
-    
-    breakpoint()
+
 
     tracking_model = event.tracking_model
 
@@ -562,7 +602,6 @@ async def update_order(event: OutboxContext) -> None:
 
     await xml_x3_handler.send_request()
 
-
     items = await matcher.match_itens({"pedido": order})
     generic = generic_item(items)
     if generic:
@@ -592,9 +631,7 @@ async def update_order(event: OutboxContext) -> None:
     items = await matcher.match_itens({"pedido": order})
 
     for item in items:
-        await match_result_service.update_lines(
-            pohnum=order, item=item
-        )
+        await match_result_service.update_lines(pohnum=order, item=item)
 
     send_reception_event = OutboxEventCreate(
         aggregate_type="tracking_model",

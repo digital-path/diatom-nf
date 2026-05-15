@@ -1,5 +1,5 @@
 from sqlalchemy import select, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.purchase_order.model import PurchaseOrderModel
@@ -19,32 +19,26 @@ class PurchaseOrderRepository(BaseRepository[PurchaseOrderModel]):
         operacao_fiscal: str,
         # order_date: datetime,
         was_created: bool = False,
-    ) -> PurchaseOrderModel:
-        
-        stmt = select(PurchaseOrderModel).where(
-            PurchaseOrderModel.order == purchase_order_data
-        )
-        with self.session.no_autoflush:
-            result = await self.session.execute(stmt)
-            purchase_order = result.scalars().first()
-        if purchase_order:
-            return purchase_order
+    ) -> PurchaseOrderModel | None:
 
-
-        purchase_order = PurchaseOrderModel(
+        stmt = insert(PurchaseOrderModel).values(
             order=purchase_order_data,
             tracking_id=tracking_id,
             operacao_fiscal=operacao_fiscal,
             was_created=was_created,
-            # order_date=order_date,
         )
-        self.session.add(purchase_order)
-        try:
-            await self.session.flush()
-            return purchase_order
 
-        except IntegrityError:
-            return None  # 👈 já existe
+        stmt = stmt.on_conflict_do_update(
+            index_elements=["order"],
+            set_={
+                "tracking_id": tracking_id,
+                "operacao_fiscal": operacao_fiscal,
+                "was_created": was_created,
+            },
+        )
+
+        await self.session.execute(stmt)
+        await self.session.flush()
 
     async def update_lines(self, xml_import_id: int, linhas_erp: list[dict]) -> int:
         subquery = select(XMLImportItems.id).where(

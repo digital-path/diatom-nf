@@ -528,4 +528,4 @@ class MatchResultService(BaseService):
     async def update_lines(self, pohnum: str, item: MatchExtra) -> int:
         if int(item.linha) > 999:
             linha = int(item.linha / 1000) 
-        return await self.repo.update_lines(pohnum=pohnum, item=item)
+        return await self.repo.update_lines(pohnum=pohnum, item=item, linha=linha)
