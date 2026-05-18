@@ -1,6 +1,5 @@
 import asyncio
 import datetime
-import time
 
 from app.core.logging import logger
 from app.db import models  # noqa: F401
@@ -92,30 +91,43 @@ async def check_outbox():
             )
 
 
-def run_poller():
+async def run_poller():
     logger.info("Starting outbox poller...")
     count = 0
 
     while True:
         try:
-            asyncio.run(check_outbox())
+            await check_outbox()
+
             next_check = datetime.datetime.now() + datetime.timedelta(
                 seconds=POLLER_SAMPLE_RATE
             )
-            logger.info(f"Next check at {next_check.strftime('%d/%m/%Y %H:%M:%S')}")
-            time.sleep(POLLER_SAMPLE_RATE)
-            count = 0  # reset count on successful run
+
+            logger.info(
+                f"Next check at {next_check.strftime('%d/%m/%Y %H:%M:%S')}"
+            )
+
+            await asyncio.sleep(POLLER_SAMPLE_RATE)
+
+            count = 0
+
         except KeyboardInterrupt:
             logger.info("Poller interrupted by user. Exiting...")
             break
+
         except Exception as e:
             count += 1
+
             logger.error(f"Error in poller loop: {e}")
-            time.sleep(POLLER_BACKOFF_SECONDS)  # backoff em caso de erro
+
+            await asyncio.sleep(POLLER_BACKOFF_SECONDS)
+
             if count >= POLLER_MAX_ATTEMPTS:
-                logger.critical("Poller has encountered multiple errors. Exiting...")
+                logger.critical(
+                    "Poller has encountered multiple errors. Exiting..."
+                )
                 break
 
 
 if __name__ == "__main__":
-    run_poller()
+    asyncio.run(run_poller())

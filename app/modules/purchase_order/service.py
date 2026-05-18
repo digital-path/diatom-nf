@@ -2,6 +2,7 @@ from decimal import Decimal
 from typing import Mapping
 
 from sqlalchemy.ext.asyncio import AsyncSession
+from pydantic import TypeAdapter
 
 from app.core.config import settings
 from app.core.integrations.x3 import X3HttpClient
@@ -21,6 +22,7 @@ from app.modules.purchase_order.integrations.x3.units.normalizer import normaliz
 from app.modules.purchase_order.integrations.x3.urls import mount_product_url
 from app.modules.purchase_order.model import PurchaseOrderModel
 from app.modules.purchase_order.repository import PurchaseOrderRepository
+from app.modules.purchase_order.schemas.x3 import ERPItemSchema
 from app.modules.xml_import.model import XMLImportItems
 from app.shared.services.base import BaseService
 from app.workers.schemas.app import ProductCreate, ProductRow
@@ -79,7 +81,7 @@ class PurchaseOrderService(BaseService):
         codigo_fornecedor: str,
         operacao_fiscal: str,
         estabelecimento: str,
-    ) -> tuple[str, list[dict]]:
+    ) -> tuple[str, ERPItemSchema]:
         object_xml = build_ypoh_object_xml(
             bpsnum=codigo_fornecedor,
             lines=items,
@@ -96,7 +98,11 @@ class PurchaseOrderService(BaseService):
         with open("response_order.xml", "w") as f:
             f.write(response.text)
         logger.success(f"X3 respondeu: {codigo_fornecedor}")
-        return extrair_pohnum(response.text), extrair_itens(response.text)
+        linha_erp = extrair_itens(response.text)
+        adapter = TypeAdapter(list[ERPItemSchema])
+
+        linha = adapter.validate_python(linha_erp)
+        return extrair_pohnum(response.text), linha
 
     async def update_lines(self, tracking_id: int, lines: Mapping[str, str | None]):
         return await self.repo.update_lines(tracking_id, lines)

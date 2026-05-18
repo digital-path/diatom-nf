@@ -59,7 +59,7 @@ def _find_best_xml_item(
 ):
     best_item = None
     best_score = 0
-    result_data = asdict(result)
+    result_data = result.model_dump().copy()
 
     for item in items:
         score = 0

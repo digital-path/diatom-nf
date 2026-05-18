@@ -332,7 +332,7 @@ class XMLMatcher:
                 #     continue
                 try:
                     data_pedido = parse(str(p["data"]))
-                    diff_dias = abs((nf["data"] - data_pedido).days)
+                    diff_dias = abs((nf["data"].date() - data_pedido.date()).days)
 
                     if diff_dias > 180:
                         logger.info(
