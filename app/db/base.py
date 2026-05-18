@@ -1,3 +1,7 @@
-from sqlalchemy.orm import registry
+from sqlalchemy.orm import DeclarativeBase
+from sqlalchemy.orm import MappedAsDataclass
 
-Base = registry()
+
+class Base(MappedAsDataclass, DeclarativeBase):
+    """subclasses will be converted to dataclasses"""
+    pass

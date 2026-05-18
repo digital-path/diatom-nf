@@ -50,6 +50,7 @@ class OutBoxEventRepository:
             )
             .order_by(OutBoxEventModel.created_at)
             .limit(limit)
+            .with_for_update(skip_locked=True)
         )
         result = await self.session.execute(stmt)
         return result.scalars().all()
@@ -89,7 +90,7 @@ class OutBoxEventRepository:
         return result.scalar_one()
 
     async def mark_processed(self, event: OutBoxEventModel) -> None:
-        now = datetime.now()
+        now = default_utc_now()
         event.status = OutboxStatus.PROCESSED
         event.processed_at = now
         event.error_message = None

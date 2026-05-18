@@ -10,8 +10,8 @@ if TYPE_CHECKING:
     from app.shared.models.tracking import DocumentTrackingModel
 
 
-@Base.mapped_as_dataclass
-class PurchaseOrderModel:
+
+class PurchaseOrderModel(Base):
     __tablename__ = "purchase_order"
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True, init=False)
@@ -40,14 +40,14 @@ class PurchaseOrderModel:
     )
 
     # order_date: Mapped[datetime] = mapped_column(
-    #     DateTime, nullable=True, comment="Data do pedido de compra. ORDDAT"
+    #     DateTime(timezone=True), nullable=True, comment="Data do pedido de compra. ORDDAT"
     # )
 
     created_at: Mapped[datetime] = mapped_column(
-        DateTime, server_default=func.now(), nullable=False, init=False
+        DateTime(timezone=True), server_default=func.now(), nullable=False, init=False
     )
     updated_at: Mapped[datetime] = mapped_column(
-        DateTime,
+        DateTime(timezone=True),
         server_default=func.now(),
         onupdate=func.now(),
         nullable=False,

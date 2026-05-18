@@ -11,7 +11,12 @@ from app.modules.xml_import.schemas.nfe_55_schema import NFeSchema
 from app.shared.models.tracking import DocumentTrackingModel
 from app.shared.repositories.repository import BaseRepository
 
-from dataclasses import asdict
+def parser_linha_value(linha: str) -> int:
+    if not linha:
+        return None
+    if int(linha) > 999:
+        return int(linha / 1000)
+    return int(linha)
 
 
 if TYPE_CHECKING:
@@ -150,14 +155,8 @@ class MatchResultRepository(BaseRepository[ItemMatchResult]):
             item_match_result = result.scalars().first()
         if item_match_result:
             return item_match_result
-
-        extra = asdict(data)
-        extra.pop("codigo_fornecedor", None)
-        linha = extra.get("linha", None)
-        if linha and int(linha) > 999:
-            linha = int(linha / 1000)
-            extra["linha"] = linha
-        obj = ItemMatchResult(item_id=item_id, **extra)
+        data.linha = parser_linha_value(data.linha)
+        obj = ItemMatchResult(item_id=item_id, **data.model_dump(exclude=("codigo_fornecedor")))
         self.session.add(obj)
         return obj
 

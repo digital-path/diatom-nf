@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 from sqlalchemy import DateTime, Integer, func
+from sqlalchemy import Enum as SAEnum
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.enums.fiscal_status import FiscalDocumentStatus
@@ -15,8 +17,7 @@ if TYPE_CHECKING:
     from app.modules.xml_import.model import XMLImportModel
 
 
-@Base.mapped_as_dataclass
-class DocumentCounterModel:
+class DocumentCounterModel(Base):
     __tablename__ = "document_counter"
 
     year: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -27,8 +28,8 @@ class DocumentCounterModel:
         return f"<DocumentCounterModel year={self.year} last_number={self.last_number}>"
 
 
-@Base.mapped_as_dataclass
-class DocumentTrackingModel:
+
+class DocumentTrackingModel(Base):
     __tablename__ = "document_tracking"
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True, init=False)
@@ -38,7 +39,7 @@ class DocumentTrackingModel:
         nullable=False,
         index=True,
     )
-    
+
     credit_card_payment: Mapped[bool] = mapped_column(
         nullable=False,
         default=False,
@@ -46,20 +47,21 @@ class DocumentTrackingModel:
     )
 
     status: Mapped[FiscalDocumentStatus] = mapped_column(
+        SAEnum(FiscalDocumentStatus, native_enum=False),
         nullable=False,
         index=True,
         comment="Status atual do processamento",
         default=FiscalDocumentStatus.RECEIVED,
     )
 
-    created_at: Mapped[str] = mapped_column(
-        DateTime,
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
         nullable=False,
         server_default=func.now(),
         init=False,
     )
-    updated_at: Mapped[str] = mapped_column(
-        DateTime,
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
         nullable=False,
         server_default=func.now(),
         onupdate=func.now(),
@@ -93,8 +95,6 @@ class DocumentTrackingModel:
         uselist=False,
         init=False,
     )
-
-    
 
     def __repr__(self):
         return f"<DocumentTrackingModel tracking_code={self.tracking_code} status={self.status} credit_card_payment={self.credit_card_payment}>"

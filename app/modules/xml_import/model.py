@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+from datetime import datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
 from sqlalchemy import (
     DateTime,
+    Enum as SAEnum,
     ForeignKey,
     Integer,
     Numeric,
@@ -22,8 +24,7 @@ if TYPE_CHECKING:
     from app.shared.models.tracking import DocumentTrackingModel
 
 
-@Base.mapped_as_dataclass
-class XMLImportModel:
+class XMLImportModel(Base):
     __tablename__ = "xml_import"
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True, init=False)
@@ -67,12 +68,13 @@ class XMLImportModel:
     )
 
     status: Mapped[XMLStatus] = mapped_column(
+        SAEnum(XMLStatus, native_enum=False),
         nullable=False,
         default=XMLStatus.PENDENTE,
         index=True,
     )
-    created_at: Mapped[str] = mapped_column(
-        DateTime,
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
         nullable=False,
         server_default=func.now(),
         comment="Data de criação",
@@ -91,8 +93,7 @@ class XMLImportModel:
         return f"<XMLImportModel id={self.id}, chave_nfe={self.chave_nfe}>"
 
 
-@Base.mapped_as_dataclass
-class XMLImportItems:
+class XMLImportItems(Base):
     __tablename__ = "xml_import_items"
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True, init=False)
@@ -141,8 +142,8 @@ class XMLImportItems:
         comment="Descrição do produto.",
     )
 
-    created_at: Mapped[str] = mapped_column(
-        DateTime,
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
         nullable=False,
         server_default=func.now(),
         comment="Data de criação",
@@ -174,8 +175,7 @@ class XMLImportItems:
         )
 
 
-@Base.mapped_as_dataclass
-class ItemMatchResult:
+class ItemMatchResult(Base):
     __tablename__ = "item_match_result"
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True, init=False)
     item_id: Mapped[int] = mapped_column(
@@ -252,6 +252,7 @@ class ItemMatchResult:
         comment="Código de referência do item/produto no X3. Relacionado ao ITMREF.",
     )
     status: Mapped[ERPStatus] = mapped_column(
+        SAEnum(ERPStatus, native_enum=False),
         nullable=False,
         default=ERPStatus.SEM_DIVERGENCIA,
         index=True,
@@ -259,15 +260,15 @@ class ItemMatchResult:
     item: Mapped["XMLImportItems"] = relationship(
         "XMLImportItems", back_populates="match_result", init=False
     )
-    created_at: Mapped[str] = mapped_column(
-        DateTime,
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
         nullable=False,
         server_default=func.now(),
         comment="Data de criação",
         init=False,
     )
-    updated_at: Mapped[str] = mapped_column(
-        DateTime,
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
         nullable=False,
         server_default=func.now(),
         onupdate=func.now(),

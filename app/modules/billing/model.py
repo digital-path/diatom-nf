@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 from sqlalchemy import DateTime, ForeignKey, func
@@ -11,12 +12,12 @@ if TYPE_CHECKING:
     from app.shared.models.tracking import DocumentTrackingModel
 
 
-@Base.mapped_as_dataclass
-class BillingModel:
+
+class BillingModel(Base):
     __tablename__ = "billing"
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True, init=False)
-    
+
     tracking_id: Mapped[int] = mapped_column(
         ForeignKey("document_tracking.id"), nullable=False, unique=True
     )
@@ -26,8 +27,8 @@ class BillingModel:
         comment="Número do faturamento, NUM",
         doc="Número do faturamento",
     )
-    created_at: Mapped[str] = mapped_column(
-        DateTime,
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
         nullable=False,
         server_default=func.now(),
         comment="Data de criação",
