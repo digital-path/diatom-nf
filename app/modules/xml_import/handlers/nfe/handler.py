@@ -56,12 +56,12 @@ class NFe55(BaseXMLHandler):
 
             item_data = {
                 "linha": int(det.get("nItem")) if det.get("nItem") else None,
-                "codigo": det_text('./*[local-name()="prod"]/*[local-name()="cProd"]'),
+                "codigo_produto": det_text('./*[local-name()="prod"]/*[local-name()="cProd"]'),
                 "ean": det_text('./*[local-name()="prod"]/*[local-name()="cEAN"]'),
                 "descricao": det_text(
                     './*[local-name()="prod"]/*[local-name()="xProd"]'
                 ),
-                "ncm": det_text('./*[local-name()="prod"]/*[local-name()="NCM"]'),
+                "codigo": det_text('./*[local-name()="prod"]/*[local-name()="NCM"]'),
                 "cest": det_text('./*[local-name()="prod"]/*[local-name()="CEST"]'),
                 "cfop": det_text('./*[local-name()="prod"]/*[local-name()="CFOP"]'),
                 "unidade": det_text('./*[local-name()="prod"]/*[local-name()="uCom"]'),

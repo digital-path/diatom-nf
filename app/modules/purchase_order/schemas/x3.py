@@ -20,6 +20,8 @@ class ProductX3Schema(BaseModel):
         str, BeforeValidator(sanitize_x3), Field(..., alias="PLMITMREF")
     ]
     icms_st: float = Field(0, alias="XQOICMSC")
+    
+    ncm: Optional[str] = Field(default=None, alias="XQNCMCOD")
 
     model_config = ConfigDict(
         populate_by_name=True,

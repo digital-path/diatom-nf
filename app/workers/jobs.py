@@ -1,6 +1,5 @@
 import asyncio
 from asyncio import sleep
-from dataclasses import asdict
 from decimal import Decimal
 
 from app.core.enums.fiscal_status import FiscalDocumentStatus
@@ -33,7 +32,7 @@ from app.modules.xml_import.integrations.x3.mapper import (
 from app.modules.xml_import.integrations.x3.parser import (
     extrair_pthnum_e_impostos_por_poplin,
 )
-from app.modules.xml_import.model import ItemMatchResult, XMLImportItems
+from app.modules.xml_import.model import ItemMatchResult
 from app.modules.xml_import.service import (
     EmbeddingService,
     MatchResultService,
@@ -42,7 +41,7 @@ from app.modules.xml_import.service import (
 )
 from app.workers.event_types import OutboxEventType
 
-from app.workers.helper import generic_item, process_item
+from app.workers.helper import find_best_xml_item, generic_item, process_item
 from app.workers.schemas.match import MatchExtra
 from app.workers.util import backoff_seconds
 
@@ -54,41 +53,7 @@ def write_log(xml_request: str, xml_response: str):
         f.write(xml_response)
 
 
-def _find_best_xml_item(
-    result: MatchExtra, items: list[XMLImportItems], matcher: XMLMatcher
-):
-    best_item = None
-    best_score = 0
-    result_data = result.model_dump().copy()
 
-    for item in items:
-        score = 0
-
-        try:
-            if matcher.same_item(
-                result=result_data, item=item, threshold=Decimal("0.65")
-            ):
-                score += 4
-        except Exception:
-            pass
-
-        try:
-            if matcher.same_value(result=result_data, item=item):
-                score += 2
-        except Exception:
-            pass
-
-        try:
-            if matcher.same_quantity(result=result_data, item=item):
-                score += 2
-        except Exception:
-            pass
-
-        if score > best_score:
-            best_item = item
-            best_score = score
-
-    return best_item if best_score else None
 
 
 @outbox_job(backoff_seconds=backoff_seconds)
@@ -145,7 +110,7 @@ async def find_purchase_order(event: OutboxContext) -> None:
         for index, result in enumerate(
             sorted(results or [], key=lambda row: row.linha or 0)
         ):
-            item = _find_best_xml_item(result, unmatched_items, matcher)
+            item = find_best_xml_item(result, unmatched_items, matcher)
 
             if item is None and index < len(unmatched_items):
                 item = unmatched_items[index]

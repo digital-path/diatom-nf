@@ -20,6 +20,7 @@ def mount_xml(product_name: ProductX3Schema, tipo_produto: str) -> str:
     SubElement(param, "FLD", NAME="SAU").text = tipo_produto
     SubElement(param, "FLD", NAME="SSU").text = tipo_produto
     SubElement(param, "FLD", NAME="EEU").text = tipo_produto
+    SubElement(param, "FLD", NAME="XQNCMCOD").text = product_name.ncm
 
     return tostring(param, encoding="utf-8", xml_declaration=False).decode()
 

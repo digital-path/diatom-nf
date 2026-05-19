@@ -62,8 +62,9 @@ class PurchaseOrderService(BaseService):
             product.unidade, context={"descricao": product.name}
         )
         logger.info(f"Unidade: {product.name} normalizada: {normalized_unit}")
+
         result = await create_product(
-            product.name, x3_client=self.client, tipo_produto=normalized_unit
+            product.name, x3_client=self.client, tipo_produto=normalized_unit, ncm=product.ncm
         )
 
         _product = get_itmref_from_soap(result.text, product.name)

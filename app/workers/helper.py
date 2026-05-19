@@ -1,9 +1,12 @@
+from decimal import Decimal
+
 from app.workers.schemas.app import ProductCreate, ProductRow
 
 from app.modules.purchase_order.service import PurchaseOrderService
 
 from app.modules.xml_import.service import (
     MatchResultService,
+    XMLMatcher,
 )
 from app.modules.xml_import.model import ItemMatchResult, XMLImportItems
 
@@ -44,6 +47,7 @@ async def create_product(
         name=item.product_description,
         quantity=item.quantity,
         unidade=item.unit,
+        ncm=item.product_code,
     )
     try:
         return await purchase_order_service.create_product(product_row)
@@ -86,8 +90,6 @@ async def process_item(
             extra = mount_match_extra(
                 product=product, item=item, linha=linha, extra=extra
             )
-            
-            
 
             return await match_result_service.save_match_result(
                 item_id=item.id, data=extra
@@ -104,3 +106,40 @@ def generic_item(items: list[MatchExtra]) -> MatchExtra | None:
         if int(item.item_referencia) in GENERICOS:
             return item
     return None
+
+
+def find_best_xml_item(
+    result: MatchExtra, items: list[XMLImportItems], matcher: XMLMatcher
+):
+    best_item = None
+    best_score = 0
+    result_data = result.model_dump().copy()
+
+    for item in items:
+        score = 0
+
+        try:
+            if matcher.same_item(
+                result=result_data, item=item, threshold=Decimal("0.65")
+            ):
+                score += 4
+        except Exception:
+            pass
+
+        try:
+            if matcher.same_value(result=result_data, item=item):
+                score += 2
+        except Exception:
+            pass
+
+        try:
+            if matcher.same_quantity(result=result_data, item=item):
+                score += 2
+        except Exception:
+            pass
+
+        if score > best_score:
+            best_item = item
+            best_score = score
+
+    return best_item if best_score else None

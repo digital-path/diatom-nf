@@ -1,4 +1,4 @@
-from pydantic import Field, RedisDsn
+from pydantic import Field, RedisDsn, PostgresDsn
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -9,12 +9,10 @@ class Config(BaseSettings):
         _x3_base_url
         + "soap-generic/syracuse/collaboration/syracuse/CAdxWebServiceXmlCC"
     )
+    DATABASE_URI: str
+    REDIS_DSN: RedisDsn
     user_x3: str = Field(alias="USERX3")
     password_x3: str = Field(alias="PASSWORDX3")
-    DATABASE_URI: str = (
-        "postgresql+asyncpg://postgres:postgres@localhost:5432/app"
-    )
-    redis_dsn: RedisDsn = Field("redis://localhost:6379/0")
     model_config = SettingsConfigDict(
         env_file=".env", env_file_encoding="utf-8", extra="ignore"
     )

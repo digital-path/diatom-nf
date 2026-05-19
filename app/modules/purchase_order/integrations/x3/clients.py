@@ -9,11 +9,13 @@ from app.modules.purchase_order.schemas.x3 import ProductX3Schema
 
 
 async def create_product(
-    product_name: str, x3_client: X3HttpClient, tipo_produto: str = "KG"
+    product_name: str, x3_client: X3HttpClient,ncm: str, tipo_produto: str = "KG"
 ) -> httpx.Response:
-    product_x3 = ProductX3Schema(descricao=product_name, item_referencia=product_name)
+    product_x3 = ProductX3Schema(descricao=product_name, item_referencia=product_name, ncm=ncm)
     payload = product_to_x3_param_xml(product_x3, tipo_produto=tipo_produto)
     result = await x3_client.post(url=settings.x3_base_send_url, payload=payload)
+    with open("response.xml", "w", encoding="utf-8") as f:
+        f.write(result.text)
     return result
 
 
