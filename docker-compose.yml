@@ -32,7 +32,6 @@ services:
 
   rq-worker:
     image: diatom-nf:latest
-    container_name: diatom-nf-rq-worker
     env_file:
       - .env
     environment:
