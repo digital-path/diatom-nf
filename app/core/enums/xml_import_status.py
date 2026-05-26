@@ -87,3 +87,10 @@ def resolve_front_status(
 
 
     return FrontStatus.PENDENTE
+
+
+class FornecedorStatus(StrEnum):
+    PENDENTE_VERIFICACAO = "pendente_verificacao"  # Ainda não verificou
+    EXISTENTE = "existente"  # Já estava cadastrado
+    CRIADO = "criado"  # Foi criado pela automação
+    ERRO_CADASTRO = "erro_cadastro"  # Tentou criar mas falhou

@@ -16,7 +16,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.core.enums.xml_import_status import ERPStatus, XMLStatus
+from app.core.enums.xml_import_status import ERPStatus, FornecedorStatus, XMLStatus
 from app.db.base import Base
 from app.modules.xml_import.schemas.nfe_55_schema import NFeItemSchema
 
@@ -79,6 +79,13 @@ class XMLImportModel(Base):
         server_default=func.now(),
         comment="Data de criação",
         init=False,
+    )
+    
+    fornecedor_status: Mapped[FornecedorStatus] = mapped_column(
+        SAEnum(FornecedorStatus, native_enum=False),
+        nullable=False,
+        default=FornecedorStatus.PENDENTE_VERIFICACAO,
+        comment="Status do fornecedor no ERP: EXISTENTE, CRIADO, ERRO_CADASTRO"
     )
 
     tracking: Mapped["DocumentTrackingModel | None"] = relationship(

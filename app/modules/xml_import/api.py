@@ -3,7 +3,7 @@ import json
 from fastapi import APIRouter, Depends, File, Form, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.enums.xml_import_status import TipoAcao
+from app.core.enums.xml_import_status import FornecedorStatus, TipoAcao
 from app.core.integrations.x3 import X3HttpClient
 from app.core.logging import logger
 
@@ -68,6 +68,7 @@ async def import_xml(
 
     try:
         schema.codigo_fornecedor = supplier_response.get("code")
+        schema.fornecedor_status = FornecedorStatus.EXISTENTE
     except Exception as e:
         logger.error(f"Erro ao buscar fornecedor: {e}")
         supplier_response = None
@@ -76,6 +77,7 @@ async def import_xml(
             schema.cnpj_emissor
         )
         schema.codigo_fornecedor = supplier_response.code
+        schema.fornecedor_status = FornecedorStatus.CRIADO
 
     success = False
     try:

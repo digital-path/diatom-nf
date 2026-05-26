@@ -50,6 +50,7 @@ class XMLImportRepository(BaseRepository[XMLImportModel]):
             codigo_fornecedor=xml_import.codigo_fornecedor,
             same_uf=xml_import.same_uf,
             estabelecimento=xml_import.estabelecimento,
+            fornecedor_status=xml_import.fornecedor_status,
         )
 
         self.session.add(model)

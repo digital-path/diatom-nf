@@ -9,7 +9,7 @@ def parser_suppliers_name_response(data: dict) -> dict:
     """
     resources = data.get("$resources", None)
     if not resources:
-        return []
+        return None
     return [
         {
             "code": r.get("BPSNUM", None),

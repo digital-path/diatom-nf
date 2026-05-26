@@ -6,7 +6,7 @@ import httpx
 from pydantic import BaseModel, Field, StringConstraints
 from typing_extensions import Annotated
 
-from app.core.enums.xml_import_status import TipoAcao
+from app.core.enums.xml_import_status import FornecedorStatus, TipoAcao
 from app.modules.xml_import.exceptions.exceptions import EstabelecimentoNotFoundException
 from app.modules.xml_import.integrations.x3.parser import parser_estabelecimento
 from app.modules.xml_import.schemas.extract.base import (
@@ -96,6 +96,7 @@ class NFeSchema(BaseExtractedSchema):
     same_uf: bool
     itens: list[NFeItemSchema]
     estabelecimento: str
+    fornecedor_status: FornecedorStatus = FornecedorStatus.PENDENTE_VERIFICACAO
 
     required_fields = (
         "tipo_documento",
