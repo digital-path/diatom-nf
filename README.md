@@ -43,14 +43,14 @@ O fluxo principal começa no upload do XML:
 1. O usuário envia um XML pela tela `/upload` ou pela API `POST /api/v1/xml/import`.
 2. A API valida se o arquivo é XML e se é uma NF-e modelo 55.
 3. O parser extrai dados da nota, como chave, número, série, emitente, destinatário, valor total e itens.
-4. O sistema identifica o estabelecimento do destinatário no X3.
-5. O sistema procura o fornecedor no X3 pelo CNPJ.
-6. Se o fornecedor não existir, tenta cadastrá-lo usando dados da Receita/CNPJ.
-7. A nota e seus itens são salvos no PostgreSQL.
-8. Um evento é gravado na tabela de Outbox.
-9. O `poller` busca eventos pendentes no Outbox e enfileira jobs no Redis/RQ.
-10. Um ou mais `rq-worker` processam os jobs da fila `domain`.
-11. Os jobs executam as integrações com o X3 e atualizam o status do processamento.
+4. A nota e seus itens são salvos no PostgreSQL.
+5. Um evento é gravado na tabela de Outbox.
+6. O `poller` busca eventos pendentes no Outbox e enfileira jobs no Redis/RQ.
+7. Um ou mais `rq-worker` processam os jobs da fila `domain`.
+8. O worker identifica o estabelecimento do destinatário no X3.
+9. O worker procura o fornecedor no X3 pelo CNPJ.
+10. Se o fornecedor não existir, tenta cadastrá-lo usando dados da Receita/CNPJ.
+11. Os jobs executam as demais integrações com o X3 e atualizam o status do processamento.
 12. A tela principal e a tela de validação consultam a API para mostrar o andamento.
 
 Fluxo simplificado:

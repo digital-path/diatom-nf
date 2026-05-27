@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from torch import TYPE_CHECKING
 
 from app.core.config import settings
+from app.core.enums.xml_import_status import FornecedorStatus
 from app.core.enums.pedido import TipoPedido
 from app.core.integrations.x3 import X3HttpClient
 from app.core.logging import logger
@@ -22,13 +23,18 @@ from app.core.types.types import SupplierType
 from app.modules.supplier.integrations.x3.client import create_supplier
 from app.modules.supplier.integrations.x3.mapper import parse_xml_supplier
 from app.modules.xml_import.handlers.factory import XMLHandlerFactory
+from app.modules.xml_import.exceptions.exceptions import EstabelecimentoNotFoundException
 from app.modules.xml_import.integrations.parser import parser_suppliers_name_response
 from app.modules.xml_import.integrations.x3.http.client import fetch_suppliers_client
 from app.modules.xml_import.integrations.x3.http.query import get_order_by_order_number
 from app.modules.xml_import.integrations.x3.http.urls import mount_supplier_url
 from app.modules.xml_import.model import XMLImportItems, XMLImportModel
 from app.modules.xml_import.repository import MatchResultRepository, XMLImportRepository
-from app.modules.xml_import.schemas.nfe_55_schema import NFeSchema
+from app.modules.xml_import.schemas.nfe_55_schema import (
+    NFeSchema,
+    find_estabelecimento,
+    tipo_estabelecimento,
+)
 from app.shared.clients.cnpj_search import search_cnpj
 from app.shared.services.base import BaseService
 
@@ -108,6 +114,50 @@ class XMLImportService(BaseService):
 
     async def create_xml_import(self, xml_import):
         return await self.repo.create(xml_import)
+
+    async def ensure_estabelecimento(self, xml_import: XMLImportModel) -> str:
+        if xml_import.estabelecimento:
+            return xml_import.estabelecimento
+
+        estabelecimento = tipo_estabelecimento(xml_import.cnpj_destinatario)
+        if not estabelecimento:
+            estabelecimento = await asyncio.to_thread(
+                find_estabelecimento, xml_import.cnpj_destinatario
+            )
+
+        if not estabelecimento:
+            raise EstabelecimentoNotFoundException(
+                f"Estabelecimento não encontrado para o CNPJ {xml_import.cnpj_destinatario}"
+            )
+
+        xml_import.estabelecimento = estabelecimento
+        self.session.add(xml_import)
+        await self.session.flush()
+        return estabelecimento
+
+    async def ensure_supplier(self, xml_import: XMLImportModel) -> str:
+        if xml_import.codigo_fornecedor:
+            return xml_import.codigo_fornecedor
+
+        supplier_response = await self.fetch_suppliers(xml_import.cnpj_emissor)
+        supplier_code = supplier_response.get("code") if supplier_response else None
+
+        if supplier_code:
+            xml_import.codigo_fornecedor = supplier_code
+            xml_import.fornecedor_status = FornecedorStatus.EXISTENTE
+        else:
+            supplier = await self.create_supplier(xml_import.cnpj_emissor)
+            supplier_code = getattr(supplier, "code", None)
+            if not supplier_code:
+                raise ValueError(
+                    f"Fornecedor não encontrado/criado para o CNPJ {xml_import.cnpj_emissor}"
+                )
+            xml_import.codigo_fornecedor = supplier_code
+            xml_import.fornecedor_status = FornecedorStatus.CRIADO
+
+        self.session.add(xml_import)
+        await self.session.flush()
+        return xml_import.codigo_fornecedor
 
     async def search_cnpj_in_receita(self, cnpj: str) -> dict[str, str]:
         response = await search_cnpj(cnpj)

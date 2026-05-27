@@ -18,7 +18,7 @@ def convert_decimal(obj):
     if isinstance(obj, datetime):
         return obj.isoformat()
     else:
-        breakpoint()
+        raise TypeError(f"Object of type {obj.__class__.__name__} is not JSON serializable")
 
 
 @router.get("/")

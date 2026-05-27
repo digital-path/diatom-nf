@@ -1,6 +1,5 @@
 import asyncio
 from asyncio import sleep
-from decimal import Decimal
 
 from app.core.enums.fiscal_status import FiscalDocumentStatus
 from app.core.enums.pedido import TipoPedido
@@ -75,6 +74,10 @@ async def find_purchase_order(event: OutboxContext) -> None:
     xml_import_model = await xml_import_service.find_outbox_by_id(
         id=evento.aggregate_id
     )
+
+    await xml_import_service.ensure_estabelecimento(xml_import_model)
+    await xml_import_service.ensure_supplier(xml_import_model)
+    await session.commit()
 
     orders = await get_order_by_cnpj_fornecedor(
         xml_import_model.cnpj_emissor, client=client

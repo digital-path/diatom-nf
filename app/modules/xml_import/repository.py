@@ -47,9 +47,9 @@ class XMLImportRepository(BaseRepository[XMLImportModel]):
             razao_social_destinatario=xml_import.razao_social_destinatario,
             cnpj_destinatario=xml_import.cnpj_destinatario,
             tracking_id=xml_import.tracking_id,
-            codigo_fornecedor=xml_import.codigo_fornecedor,
+            codigo_fornecedor=xml_import.codigo_fornecedor or "",
             same_uf=xml_import.same_uf,
-            estabelecimento=xml_import.estabelecimento,
+            estabelecimento=xml_import.estabelecimento or "",
             fornecedor_status=xml_import.fornecedor_status,
         )
 
@@ -195,7 +195,7 @@ class MatchResultRepository(BaseRepository[ItemMatchResult]):
         if not model:
             raise ValueError("Item não encontrado")
 
-        for key, value in asdict(item).items():
+        for key, value in item.model_dump().items():
             setattr(model, key, value)
         model.linha = linha
         return item

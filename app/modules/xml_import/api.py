@@ -3,7 +3,7 @@ import json
 from fastapi import APIRouter, Depends, File, Form, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.enums.xml_import_status import FornecedorStatus, TipoAcao
+from app.core.enums.xml_import_status import TipoAcao
 from app.core.integrations.x3 import X3HttpClient
 from app.core.logging import logger
 
@@ -61,27 +61,12 @@ async def import_xml(
         xml_import_service = XMLImportService(session, x3_client)
         tracking_service = TrackingService(session, x3_client)
         outbox_service = OutBoxService(session, x3_client)
-        tracking_model = await tracking_service.create(method_payment)
         if not schema:
             raise XMLInvalidException("XML precisa ser do tipo NFe 55")
 
-        supplier_response = await xml_import_service.fetch_suppliers(schema.cnpj_emissor)
-
-        try:
-            schema.codigo_fornecedor = supplier_response.get("code")
-            schema.fornecedor_status = FornecedorStatus.EXISTENTE
-        except Exception as e:
-            logger.error(f"Erro ao buscar fornecedor: {e}")
-            supplier_response = None
-        if not supplier_response:
-            supplier_response = await xml_import_service.create_supplier(
-                schema.cnpj_emissor
-            )
-            schema.codigo_fornecedor = supplier_response.code
-            schema.fornecedor_status = FornecedorStatus.CRIADO
-
         success = False
         try:
+            tracking_model = await tracking_service.create(method_payment)
             schema.tracking_id = tracking_model.id
             xml_model = await xml_import_service.create_xml_import(schema)
             try:

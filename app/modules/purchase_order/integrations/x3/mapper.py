@@ -54,7 +54,7 @@ def build_ypoh_object_xml(
             if isinstance(quantidade, Decimal):
                 quantidade = f"{quantidade:.2f}"
         except AttributeError:
-            breakpoint()
+            raise ValueError(f"Quantidade inválida para o item {line.description}")
 
         SubElement(lin, "FLD", NAME="ITMREF").text = str(
             line.match_result.item_referencia

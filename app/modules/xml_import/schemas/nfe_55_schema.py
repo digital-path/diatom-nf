@@ -2,19 +2,16 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Optional
 
-import httpx
 from pydantic import BaseModel, Field, StringConstraints
 from typing_extensions import Annotated
 
+from app.core.integrations.x3 import retry_policy
 from app.core.enums.xml_import_status import FornecedorStatus, TipoAcao
-from app.modules.xml_import.exceptions.exceptions import EstabelecimentoNotFoundException
 from app.modules.xml_import.integrations.x3.parser import parser_estabelecimento
 from app.modules.xml_import.schemas.extract.base import (
     BaseExtractedSchema,
     BaseItemSchema,
 )
-
-from app.core.integrations.x3 import retry_policy
 from app.shared.deps.http_client import http_sync_client
 
 CNPJStr = Annotated[str, StringConstraints(min_length=11, max_length=14)]
@@ -95,7 +92,8 @@ class NFeSchema(BaseExtractedSchema):
     uf_destinatario: str
     same_uf: bool
     itens: list[NFeItemSchema]
-    estabelecimento: str
+    estabelecimento: str | None = None
+    codigo_fornecedor: str | None = None
     fornecedor_status: FornecedorStatus = FornecedorStatus.PENDENTE_VERIFICACAO
 
     required_fields = (
@@ -114,18 +112,11 @@ class NFeSchema(BaseExtractedSchema):
         "uf_emissor",
         "uf_destinatario",
         "same_uf",
-        "estabelecimento",
     )
 
     @classmethod
     def from_extracted_data(cls, data: dict) -> "NFeSchema":
-        estabelecimento = find_estabelecimento(data["cnpj_destinatario"])
-        if not estabelecimento:
-            raise EstabelecimentoNotFoundException(
-                f"Estabelecimento não encontrado para o CNPJ {data['cnpj_destinatario']}"
-            )
-
-        data["estabelecimento"] = estabelecimento
+        data["estabelecimento"] = tipo_estabelecimento(data["cnpj_destinatario"])
         if data.get("uf_emissor") and data.get("uf_destinatario"):
             data["same_uf"] = cls.parse_str(data.get("uf_emissor")) == cls.parse_str(
                 data.get("uf_destinatario")
