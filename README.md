@@ -26,6 +26,7 @@ O projeto recebe XMLs de nota fiscal, extrai os dados fiscais, consulta/cadastra
 - PostgreSQL
 - Redis
 - RQ
+- Nginx
 - Alembic
 - Docker Compose
 - uv
@@ -86,6 +87,7 @@ Quando a nota é marcada como paga no cartão de crédito, o fluxo encerra após
 
 Componentes principais:
 
+- `nginx`: proxy reverso público na porta 80.
 - `api`: aplicação FastAPI, telas HTML e endpoints REST.
 - `postgres`: banco de dados da aplicação.
 - `redis`: broker usado pelo RQ.
@@ -148,14 +150,14 @@ docker compose up -d --build
 
 Acesse:
 
-- Aplicação: `http://localhost:8000`
-- Upload de XMLs: `http://localhost:8000/upload`
-- Documentação da API: `http://localhost:8000/docs`
+- Aplicação: `http://localhost`
+- Upload de XMLs: `http://localhost/upload`
+- Documentação da API: `http://localhost/docs`
 
 Para acompanhar logs:
 
 ```bash
-docker compose logs -f api rq-worker poller
+docker compose logs -f nginx api rq-worker poller
 ```
 
 Para parar os containers:
@@ -260,7 +262,7 @@ API:
 Exemplo de upload via `curl`:
 
 ```bash
-curl -X POST http://localhost:8000/api/v1/xml/import \
+curl -X POST http://localhost/api/v1/xml/import \
   -F "file=@nota.xml" \
   -F "pago_cartao_credito=false"
 ```
