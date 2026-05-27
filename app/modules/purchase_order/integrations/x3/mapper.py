@@ -9,7 +9,6 @@ from app.modules.xml_import.model import XMLImportItems
 from app.shared.util import brazil_now
 
 
-
 def mount_xml(product_name: ProductX3Schema, tipo_produto: str) -> str:
     param = Element("PARAM")
     SubElement(param, "FLD", NAME="TCLCOD").text = product_name.registro_material
@@ -54,7 +53,9 @@ def build_ypoh_object_xml(
             if isinstance(quantidade, Decimal):
                 quantidade = f"{quantidade:.2f}"
         except AttributeError:
-            raise ValueError(f"Quantidade inválida para o item {line.description}")
+            raise ValueError(
+                f"Quantidade inválida para o item {line.product_description}"
+            )
 
         SubElement(lin, "FLD", NAME="ITMREF").text = str(
             line.match_result.item_referencia
