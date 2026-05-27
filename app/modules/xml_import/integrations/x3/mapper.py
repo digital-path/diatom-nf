@@ -8,6 +8,7 @@ from app.core.soap.envelope import create_xml_envelope
 from app.modules.purchase_order.model import PurchaseOrderModel
 from app.modules.xml_import.integrations.x3.util import to_text
 from app.modules.xml_import.model import XMLImportItems, XMLImportModel
+from app.shared.util import brazil_now
 
 
 def transform_xml(value: Any) -> str:
@@ -23,7 +24,7 @@ def build_ypth_from_purchase_orders(
     xml_import: XMLImportModel,
     purchase_order: PurchaseOrderModel,
     codpf: str,
-    estabelecimento: str ,
+    estabelecimento: str,
     cur: str = "BRL",
     obsadic: str = "",
 ) -> str:
@@ -48,9 +49,7 @@ def build_ypth_from_purchase_orders(
 
     # Usa a data do primeiro pedido
 
-    SubElement(param, "FLD", NAME="RCPDAT").text = datetime.datetime.now().strftime(
-        "%Y%m%d"
-    )
+    SubElement(param, "FLD", NAME="RCPDAT").text = brazil_now().strftime("%Y%m%d")
 
     # CODOPF → normalmente igual em todas as linhas
     first_line = codpf

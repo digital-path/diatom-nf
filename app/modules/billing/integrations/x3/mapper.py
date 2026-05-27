@@ -11,8 +11,11 @@ from app.modules.xml_import.integrations.x3.util import to_text
 
 from xml.etree import ElementTree as ET
 
+from app.shared.util import brazil_now
+
 if TYPE_CHECKING:
     from app.modules.xml_import.model import XMLImportItems, XMLImportModel
+
 
 def extrair_codigo_faturamento(soap_xml: str) -> str | None:
     """
@@ -78,9 +81,7 @@ def build_ypih_from_invoice(
 
     SubElement(param, "FLD", NAME="FCY").text = estabelecimento
     SubElement(param, "FLD", NAME="PIVTYP").text = tipo_fatura
-    SubElement(param, "FLD", NAME="ACCDAT").text = datetime.datetime.now().strftime(
-        "%Y%m%d"
-    )
+    SubElement(param, "FLD", NAME="ACCDAT").text = brazil_now().strftime("%Y%m%d")
     SubElement(param, "FLD", NAME="BPR").text = invoice.codigo_fornecedor
     SubElement(param, "FLD", NAME="CODOPF").text = codigo_operacao
     SubElement(param, "FLD", NAME="NUMNFE").text = invoice.numero_nfe
@@ -124,7 +125,6 @@ def build_ypih_from_invoice(
 
     # SubElement(grp, "FLD", NAME="TOTLINAMT").text = to_text(item.total_price)
     SubElement(param, "FLD", NAME="OBSADIC").text = obsadic
-
 
     return tostring(param, encoding="utf-8", xml_declaration=False).decode()
 

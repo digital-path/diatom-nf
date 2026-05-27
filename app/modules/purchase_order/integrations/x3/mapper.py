@@ -6,6 +6,8 @@ from app.core.soap.envelope import create_xml_envelope
 from app.modules.purchase_order.integrations.x3.util import to_text
 from app.modules.purchase_order.schemas.x3 import ProductX3Schema
 from app.modules.xml_import.model import XMLImportItems
+from app.shared.util import brazil_now
+
 
 
 def mount_xml(product_name: ProductX3Schema, tipo_produto: str) -> str:
@@ -37,7 +39,7 @@ def build_ypoh_object_xml(
     param = Element("PARAM")
 
     SubElement(param, "FLD", NAME="POHFCY").text = fcy
-    SubElement(param, "FLD", NAME="ORDDAT").text = datetime.now().strftime("%Y%m%d")
+    SubElement(param, "FLD", NAME="ORDDAT").text = brazil_now().strftime("%Y%m%d")
     SubElement(param, "FLD", NAME="BPSNUM").text = bpsnum
     SubElement(param, "FLD", NAME="XQCODOPF").text = codopf
     SubElement(param, "FLD", NAME="YREQ").text = yreq
