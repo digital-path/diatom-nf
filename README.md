@@ -305,3 +305,10 @@ uv run task format
 - Se aumentar a quantidade de workers, monitore o X3, o Postgres e o Redis para evitar excesso de chamadas simultâneas.
 - O upload aceita apenas XMLs e a regra atual processa NF-e modelo 55.
 - XML duplicado é bloqueado pela chave da NF-e.
+
+
+## Fluxo dos Jobs
+
+```text
+Upload XML -> Enqueue -> Poller -> Worker
+```

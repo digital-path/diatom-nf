@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Awaitable, Callable, Optional, ParamSpec, Type
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.enums.fiscal_status import FiscalDocumentStatus
 from app.core.integrations.x3 import X3HttpClient
 from app.core.logging import logger
 from app.db import models  # noqa F401
@@ -187,10 +188,15 @@ def outbox_job(
                     )
 
                     if count_events >= POLLER_MAX_ATTEMPTS:
+                        # Marca como ABANDONED quando atingir o limite de tentativas
                         error = (
                             f"Evento '{event_id}' do grupo '{event.group_key}' atingiu o limite de retries. "
                             f"Abandonando. Último erro: {e}"
                         )
+                        # Coloca o motivo do abandono no campo de erro para facilitar o diagnóstico.
+                        tracking_model.message = error
+                        tracking_model.status = FiscalDocumentStatus.ERROR
+                        session.add(tracking_model)
                         logger.error(error)
                         await outbox_service.mark_failed(
                             event=event,

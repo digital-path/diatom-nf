@@ -28,7 +28,6 @@ class DocumentCounterModel(Base):
         return f"<DocumentCounterModel year={self.year} last_number={self.last_number}>"
 
 
-
 class DocumentTrackingModel(Base):
     __tablename__ = "document_tracking"
 
@@ -72,6 +71,11 @@ class DocumentTrackingModel(Base):
         "XMLImportModel",
         back_populates="tracking",
         uselist=False,
+        init=False,
+    )
+    message: Mapped[str | None] = mapped_column(
+        nullable=True,
+        comment="Campo para armazenar mensagens de erro ou informações adicionais sobre o processamento",
         init=False,
     )
 

@@ -54,7 +54,7 @@ async def create_product(
 
     except Exception as e:
         logger.error(f"Erro ao criar produto: {e}")
-        return None
+        raise e
 
 
 def mount_match_extra(
