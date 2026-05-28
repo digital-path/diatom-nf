@@ -80,12 +80,12 @@ class XMLImportModel(Base):
         comment="Data de criação",
         init=False,
     )
-    
+
     fornecedor_status: Mapped[FornecedorStatus] = mapped_column(
         SAEnum(FornecedorStatus, native_enum=False),
         nullable=False,
         default=FornecedorStatus.PENDENTE_VERIFICACAO,
-        comment="Status do fornecedor no ERP: EXISTENTE, CRIADO, ERRO_CADASTRO"
+        comment="Status do fornecedor no ERP: EXISTENTE, CRIADO, ERRO_CADASTRO",
     )
 
     tracking: Mapped["DocumentTrackingModel | None"] = relationship(
@@ -253,8 +253,8 @@ class ItemMatchResult(Base):
         comment="Número da linha do pedido/nota no X3. Ex.: POPLIN = 1000, 2000, 3000...",
     )
 
-    item_referencia: Mapped[int | None] = mapped_column(
-        Integer,
+    item_referencia: Mapped[str | None] = mapped_column(
+        String(255),
         nullable=True,
         comment="Código de referência do item/produto no X3. Relacionado ao ITMREF.",
     )

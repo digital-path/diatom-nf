@@ -14,6 +14,6 @@ class MatchExtra(BaseModel):
     codigo_tributario_ipi: str | None = None # XQCSTIPI
     codigo_tributario_pis: str | None = None # XQCSTPIS
     linha: int | None = None # POPLIN
-    item_referencia: int | None = None # ITMREF
+    item_referencia: str | None = None # ITMREF
     codigo_tributario_cofins: str | None = None # XQCSTCOF
     codigo_fornecedor: str | None = None
