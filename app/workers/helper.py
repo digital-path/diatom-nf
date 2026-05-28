@@ -24,7 +24,7 @@ async def fetch_products(
     item: XMLImportItems, purchase_order_service: PurchaseOrderService
 ) -> ProductCreate | None:
     try:
-        product = await purchase_order_service.fetch_products(item.product_description)
+        product = await purchase_order_service.fetch_products(item.product_code)
         if product:
             product = product[0]
             product = ProductCreate(
@@ -100,10 +100,10 @@ async def process_item(
 
 
 def generic_item(items: list[MatchExtra]) -> MatchExtra | None:
-    GENERICOS = [78001, 99045, 85001]
+    GENERICOS = ["78001", "99045", "85001"]
 
     for item in items:
-        if int(item.item_referencia) in GENERICOS:
+        if item.item_referencia in GENERICOS:
             return item
     return None
 

@@ -67,7 +67,7 @@ class PurchaseOrderRepository(BaseRepository[PurchaseOrderModel]):
             # }
             stmt = (
                 update(ItemMatchResult)
-                .where(ItemMatchResult.item_referencia == int(linha.item_referencia))
+                .where(ItemMatchResult.item_referencia == str(linha.item_referencia))
                 .where(ItemMatchResult.item_id.in_(subquery))
                 .values(**linha.model_dump())
             )

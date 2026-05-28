@@ -180,7 +180,7 @@ O serviço `rq-worker` pode ser escalado pelo Docker Compose:
 docker compose up -d --build --scale rq-worker=3
 ```
 
-Nesse exemplo, o Compose sobe 3 containers de worker consumindo a mesma fila `domain` no Redis.
+Nesse exemplo, o Compose sobe `3` containers de worker consumindo a mesma fila `domain` no Redis.
 
 Mantenha apenas um `poller` por padrão. O worker pode ser escalado com segurança operacional maior porque ele consome jobs já enfileirados; o poller é quem faz a ponte entre Outbox e fila.
 

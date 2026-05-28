@@ -38,7 +38,7 @@ class ERPItemSchema(BaseModel):
 
     linha: int = Field(alias="NUM")
 
-    item_referencia: int = Field(alias="ITMREF")
+    item_referencia: str = Field(alias="ITMREF")
 
     quantidade: Optional[Decimal] = Field(
         default=None,

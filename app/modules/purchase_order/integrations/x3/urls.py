@@ -27,9 +27,8 @@ def mount_bpsupplier_url(name: str) -> str:
     )
 
 
-def mount_product_url(name: str) -> str:
-    safe_name = sanitize_x3(name)
-    where = f"PLMITMREF LIKE '%{safe_name}%'"
+def mount_product_url(ncm_code: str) -> str:
+    where = f"XQNCMCOD eq '{ncm_code}'"
 
     return (
         f"{settings.x3_base_url}/ITMMASTER"

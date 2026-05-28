@@ -114,7 +114,7 @@ class XMLImportItems(Base):
         String(60),
         nullable=True,
         index=True,
-        comment="Código do produto.",
+        comment="Código do produto NCM. XQNCMCOD",
     )
     unit: Mapped[str] = mapped_column(
         String(10),

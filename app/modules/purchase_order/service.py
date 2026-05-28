@@ -70,9 +70,9 @@ class PurchaseOrderService(BaseService):
         _product = get_itmref_from_soap(result.text, product.name)
         return ProductCreate(**_product, quantity=product.quantity)
 
-    async def fetch_products(self, product_name: str) -> list[dict]:
-        logger.info(f"Buscando produto {product_name}")
-        url = mount_product_url(product_name)
+    async def fetch_products(self, ncm: str) -> list[dict]:
+        logger.info(f"Buscando produto {ncm}")
+        url = mount_product_url(ncm)
         response = await self.client.get(url)
         return parse_products_response(response.json())
 
