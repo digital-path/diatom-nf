@@ -148,16 +148,18 @@ async def find_purchase_order(event: OutboxContext) -> None:
                     logger.warning(log_msg)
                 else:
                     logger.info(log_msg)
+                
+                _status = ERPStatus[r.status]
+                status.append(_status)
+                result.status = _status
 
-                status.append(ERPStatus[r.status])
-
-            if all(r.equal for r in results_eval):
-                logger.info(
-                    f"Item {item.id} do XML {xml_import_model.id} sem divergência"
-                )
-                status = [ERPStatus.SEM_DIVERGENCIA]
-            elif len(status) > 1:
-                status = [ERPStatus.DIVERGENCIA_MULTIPLA]
+            # if all(r.equal for r in results_eval):
+            #     logger.info(
+            #         f"Item {item.id} do XML {xml_import_model.id} sem divergência"
+            #     )
+            #     status = [ERPStatus.SEM_DIVERGENCIA]
+            # elif len(status) > 1:
+            #     status = [ERPStatus.DIVERGENCIA_MULTIPLA]
 
             await match_result_service.save_match_result(item_id=item.id, data=result)
 
@@ -176,8 +178,11 @@ async def find_purchase_order(event: OutboxContext) -> None:
             )
             await event.outbox_service.create(send_reception_event)
         else:
-            xml_import_model.status = XMLStatus.DIVERGENTE
-            session.add(xml_import_model)
+            if any("necessita aprovação" in r.message for r in all_rule_results):
+                xml_import_model.status = XMLStatus.PENDENTE_AVALIACAO
+            else:
+                xml_import_model.status = XMLStatus.DIVERGENTE
+                session.add(xml_import_model)
 
         # opcional: tratar quando não encontrou nenhum item
         if not match_found:

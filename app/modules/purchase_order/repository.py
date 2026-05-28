@@ -51,20 +51,6 @@ class PurchaseOrderRepository(BaseRepository[PurchaseOrderModel]):
         total_atualizados = 0
 
         for linha in linhas_erp:
-
-            # origem_icms = linha.get("XQORIGEMICMS") or "0"
-
-            # valores = {
-            #     "linha": int(linha["NUM"]),
-            #     "item_referencia": linha["ITMREF"],
-            #     "codigo_fiscal": linha["XQCFOP"],
-            #     "origem_icms": origem_icms,
-            #     "codigo_tributario_icms": linha["XQCSTICMS"],
-            #     "codigo_tributario_ipi": linha["XQCSTIPI"],
-            #     "codigo_tributario_pis": linha["XQCSTPIS"],
-            #     "codigo_tributario_cofins": linha["XQCSTCOF"],
-            #     "variacao_codigo_fiscal": linha.get("XQVARCFOP"),
-            # }
             stmt = (
                 update(ItemMatchResult)
                 .where(ItemMatchResult.item_referencia == str(linha.item_referencia))

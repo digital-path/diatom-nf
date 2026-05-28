@@ -200,6 +200,12 @@ Instale as dependências:
 uv sync
 ```
 
+Rode as migrações:
+
+```bash
+uv run alembic upgrade head
+```
+
 Configure o `.env` apontando para os serviços locais:
 
 ```env

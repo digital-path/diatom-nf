@@ -90,7 +90,7 @@ function formatChave(chave) {
 
 function getStatusConfig(status) {
   const configs = {
-    pending: {
+    processando: {
       label: 'Pendente',
       icon: 'fa-clock'
     },
@@ -100,7 +100,7 @@ function getStatusConfig(status) {
       icon: 'fa-spinner fa-spin'
     },
 
-    waiting_human_action: {
+    pendente_avaliacao: {
       label: 'Aguardando ação humana',
       icon: 'fa-user-clock'
     },
@@ -110,7 +110,7 @@ function getStatusConfig(status) {
       icon: 'fa-check-circle'
     },
 
-    divergent: {
+    rejeitado: {
       label: 'Divergente',
       icon: 'fa-exclamation-triangle'
     },
@@ -120,7 +120,7 @@ function getStatusConfig(status) {
       icon: 'fa-times-circle'
     },
 
-    finished: {
+    finalizado: {
       label: 'Finalizado',
       icon: 'fa-check-circle'
     },
@@ -129,8 +129,12 @@ function getStatusConfig(status) {
       label: 'Completo',
       icon: 'fa-check-double'
     },
+    pendente_avaliacao: {
+      label: 'Pendente de Avaliação',
+      icon: 'fa-question-circle'
+    },
 
-    error: {
+    erro: {
       label: 'Erro',
       icon: 'fa-bug'
     }

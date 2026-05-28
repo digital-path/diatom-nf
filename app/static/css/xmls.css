@@ -843,3 +843,32 @@ body {
     width: 100%;
   }
 }
+
+.status-badge.processando {
+  background: var(--color-info-bg);
+  color: var(--color-info);
+}
+
+/* Pendente de avaliação */
+.status-badge.pendente_avaliacao {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+/* Rejeitado */
+.status-badge.rejeitado {
+  background: var(--color-error-bg);
+  color: var(--color-error);
+}
+
+/* Finalizado */
+.status-badge.finalizado {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+/* Erro */
+.status-badge.erro {
+  background: #fee2e2;
+  color: #b91c1c;
+}

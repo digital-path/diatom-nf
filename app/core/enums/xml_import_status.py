@@ -1,5 +1,8 @@
 from enum import StrEnum
 
+from app.core.enums.fiscal_status import FiscalDocumentStatus
+
+
 class FrontStatus(StrEnum):
     PENDENTE = "pendente"
     PROCESSANDO = "processando"
@@ -8,6 +11,8 @@ class FrontStatus(StrEnum):
     REJEITADO = "rejeitado"
     FINALIZADO = "finalizado"
     COMPLETO = "completo"
+    ERRO = "erro"
+    PENDENTE_AVALIACAO = "pendente_avaliacao"
 
 
 class XMLStatus(StrEnum):
@@ -17,6 +22,7 @@ class XMLStatus(StrEnum):
     REJEITADO = "rejeitado"
     PROCESSANDO = "processando"
     FINALIZADO = "finalizado"
+    PENDENTE_AVALIACAO = "pendente_avaliacao"
 
 
 class ERPStatus(StrEnum):
@@ -60,6 +66,7 @@ PIPELINE_TO_FRONT = {
     "PROCESS_COMPLETED": FrontStatus.COMPLETO,
     "ERROR": FrontStatus.REJEITADO,
     "PRODUCT_CREATE": FrontStatus.PROCESSANDO,
+    "PENDENTE_AVALIACAO": FrontStatus.PENDENTE_AVALIACAO,
 }
 
 XML_TO_FRONT = {
@@ -69,22 +76,27 @@ XML_TO_FRONT = {
     XMLStatus.DIVERGENTE: FrontStatus.DIVERGENTE,
     XMLStatus.REJEITADO: FrontStatus.REJEITADO,
     XMLStatus.FINALIZADO: FrontStatus.FINALIZADO,
+    XMLStatus.PENDENTE_AVALIACAO: FrontStatus.PENDENTE_AVALIACAO,
 }
+
+FINAL_PIPELINE_STATUSES = {
+    FiscalDocumentStatus.PROCESS_COMPLETED,
+    FiscalDocumentStatus.ERROR,
+}
+
 
 def resolve_front_status(
     pipeline_status: str | None,
     xml_status: XMLStatus | None,
-) -> str:
-    
-    # XML costuma ser mais importante
-    if pipeline_status:
-        return PIPELINE_TO_FRONT.get(
-            pipeline_status,
-            FrontStatus.PENDENTE
-        )
+) -> FrontStatus:
+    if pipeline_status and pipeline_status in FINAL_PIPELINE_STATUSES:
+        return PIPELINE_TO_FRONT.get(pipeline_status, FrontStatus.PENDENTE)
+
     if xml_status:
         return XML_TO_FRONT.get(xml_status, FrontStatus.PENDENTE)
 
+    if pipeline_status:
+        return PIPELINE_TO_FRONT.get(pipeline_status, FrontStatus.PENDENTE)
 
     return FrontStatus.PENDENTE
 

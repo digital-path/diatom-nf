@@ -1,6 +1,7 @@
 from logging.config import fileConfig
 
 from sqlalchemy import engine_from_config
+from dotenv import load_dotenv
 from sqlalchemy import pool
 import os
 
@@ -10,6 +11,7 @@ from app.db.base import Base
 
 config = context.config
 
+load_dotenv()
 DATABASE_URI = os.getenv("DATABASE_URI")
 
 

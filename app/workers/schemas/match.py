@@ -2,6 +2,8 @@ from decimal import Decimal
 
 from pydantic import BaseModel
 
+from app.core.enums.xml_import_status import ERPStatus
+
 
 class MatchExtra(BaseModel):
     nome: str | None = None
@@ -17,3 +19,4 @@ class MatchExtra(BaseModel):
     item_referencia: str | None = None # ITMREF
     codigo_tributario_cofins: str | None = None # XQCSTCOF
     codigo_fornecedor: str | None = None
+    status: ERPStatus | None = None
