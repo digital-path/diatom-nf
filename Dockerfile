@@ -15,6 +15,10 @@ RUN uv sync --frozen --no-dev
 
 COPY . .
 
+RUN apt-get update && apt-get install -y netcat-openbsd
+
+RUN chmod +x docker-entrypoint.sh
+
 EXPOSE 8000
 
-CMD ["fastapi", "run", "main.py", "--host", "0.0.0.0", "--port", "8000"]
+ENTRYPOINT ["./docker-entrypoint.sh"]

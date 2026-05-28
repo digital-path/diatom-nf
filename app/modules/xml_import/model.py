@@ -186,7 +186,9 @@ class ItemMatchResult(Base):
     __tablename__ = "item_match_result"
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True, init=False)
     item_id: Mapped[int] = mapped_column(
-        ForeignKey("xml_import_items.id", ondelete="CASCADE"), nullable=False
+        ForeignKey("xml_import_items.id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,
     )
     nome: Mapped[str] = mapped_column(
         String(255),
@@ -281,10 +283,6 @@ class ItemMatchResult(Base):
         onupdate=func.now(),
         comment="Data de atualização",
         init=False,
-    )
-
-    __table_args__ = (
-        UniqueConstraint("item_id", "item_referencia", name="uq_item_match_item_ref"),
     )
 
     @classmethod

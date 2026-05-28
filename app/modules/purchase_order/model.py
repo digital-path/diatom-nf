@@ -20,7 +20,6 @@ class PurchaseOrderModel(Base):
     )
     order: Mapped[str] = mapped_column(
         nullable=False,
-        unique=True,
         index=True,
         comment="Número do pedido de compra. POHNUM",
         doc="Número do pedido de compra. POHNUM",
