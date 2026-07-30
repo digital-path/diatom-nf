@@ -130,7 +130,7 @@ A aplicação lê variáveis de ambiente e também carrega `.env`.
 Obrigatórias:
 
 ```env
-DATABASE_URI=postgresql+asyncpg://postgres:postgres@localhost:5432/app
+DATABASE_URI=postgresql+asyncpg://postgres:postgres@localhost:5433/app
 REDIS_DSN=redis://localhost:6379/0
 USERX3=usuario_x3
 PASSWORDX3=senha_x3
@@ -209,7 +209,7 @@ uv run alembic upgrade head
 Configure o `.env` apontando para os serviços locais:
 
 ```env
-DATABASE_URI=postgresql+asyncpg://postgres:postgres@localhost:5432/app
+DATABASE_URI=postgresql+asyncpg://postgres:postgres@localhost:5433/app
 REDIS_DSN=redis://localhost:6379/0
 USERX3=usuario_x3
 PASSWORDX3=senha_x3

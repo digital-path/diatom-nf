@@ -29,7 +29,7 @@ services:
     env_file:
       - .env
     environment:
-      DATABASE_URI: postgresql+asyncpg://postgres:postgres@postgres:5432/app
+      DATABASE_URI: postgresql+asyncpg://postgres:postgres@postgres:5433/app
       REDIS_DSN: redis://redis:6379/0
     expose:
       - "8000"
@@ -57,7 +57,7 @@ services:
     env_file:
       - .env
     environment:
-      DATABASE_URI: postgresql+asyncpg://postgres:postgres@postgres:5432/app
+      DATABASE_URI: postgresql+asyncpg://postgres:postgres@postgres:5433/app
       REDIS_DSN: redis://redis:6379/0
     command: ["python", "-m", "app.workers.worker"]
     depends_on:
@@ -75,7 +75,7 @@ services:
     env_file:
       - .env
     environment:
-      DATABASE_URI: postgresql+asyncpg://postgres:postgres@postgres:5432/app
+      DATABASE_URI: postgresql+asyncpg://postgres:postgres@postgres:5433/app
       REDIS_DSN: redis://redis:6379/0
     command: ["python", "-m", "app.workers.poller"]
     depends_on:
@@ -95,7 +95,7 @@ services:
       POSTGRES_PASSWORD: postgres
       POSTGRES_DB: app
     ports:
-      - "5432:5432"
+      - "5433:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
