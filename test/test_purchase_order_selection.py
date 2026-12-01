@@ -17,47 +17,118 @@ from app.modules.xml_import.integrations.x3.http.query import (
     get_purchase_orders_page,
 )
 from app.modules.xml_import.integrations.x3.parser import Pedidos
-from app.modules.xml_import.schemas.nfe_55_schema import ActionRequest
+from app.modules.xml_import.repository import XMLImportRepository
+from app.modules.xml_import.schemas.nfe_55_schema import ActionRequest, NFeItemSchema
 from app.modules.xml_import.service import XMLMatcher
 from app.workers import jobs
+from app.workers.helper import match_xml_items_to_order
 from app.workers.schemas.match import MatchExtra
 
 
-def make_xml(description="PARAFUSO SEXTAVADO ACO INOX", quantity=10):
+def make_xml_item(
+    description="PARAFUSO SEXTAVADO ACO INOX",
+    quantity=10,
+    unit_price=10,
+    total_price=None,
+    unit="UN",
+):
+    quantity = Decimal(str(quantity))
+    unit_price = Decimal(str(unit_price))
+    total_price = (
+        Decimal(str(total_price)) if total_price is not None else quantity * unit_price
+    )
     item = SimpleNamespace(
         product_description=description,
-        quantity=Decimal(quantity),
+        quantity=quantity,
+        unit_price=unit_price,
+        total_price=total_price,
+        unit=unit,
+    )
+    return item
+
+
+def make_xml(
+    description="PARAFUSO SEXTAVADO ACO INOX",
+    quantity=10,
+    unit_price=10,
+    total_price=None,
+    unit="UN",
+    value_total=None,
+    data_emissao=None,
+):
+    item = make_xml_item(
+        description=description,
+        quantity=quantity,
+        unit_price=unit_price,
+        total_price=total_price,
+        unit=unit,
     )
     return SimpleNamespace(
         codigo_fornecedor="FOR001",
-        valor_total_nfe=Decimal("100.00"),
+        valor_total_nfe=Decimal(str(value_total))
+        if value_total is not None
+        else item.total_price,
+        data_emissao=data_emissao,
         created_at=datetime(2026, 10, 20, tzinfo=timezone.utc),
         items=[item],
     )
 
 
-def make_order(number="PO001"):
+def make_order(number="PO001", valor=100, supplier="FOR001"):
     return Pedidos(
-        codigo_fornecedor="FOR001",
+        codigo_fornecedor=supplier,
         pedido=number,
-        valor=100.0,
+        valor=valor,
         data_recebimento="20261019",
         operacao_fiscal="133",
     )
 
 
-def normalized_order(number="PO001", description="PARAFUSO SEXTAVADO ACO INOX"):
+def normalized_order_item(
+    description="PARAFUSO SEXTAVADO ACO INOX",
+    quantity=10,
+    unit_price=10,
+    total_price=None,
+    unit="UN",
+):
+    quantity = Decimal(str(quantity))
+    unit_price = Decimal(str(unit_price))
+    return {
+        "descricao": description,
+        "quantidade": quantity,
+        "preco_unitario": unit_price,
+        "valor_total": Decimal(str(total_price))
+        if total_price is not None
+        else quantity * unit_price,
+        "unidade": unit,
+    }
+
+
+def normalized_order(
+    number="PO001",
+    description="PARAFUSO SEXTAVADO ACO INOX",
+    value=100,
+    quantity=10,
+    unit_price=10,
+    total_price=None,
+    unit="UN",
+    items=None,
+):
     return {
         "fornecedor": "FOR001",
-        "valor": Decimal("100.00"),
+        "valor": Decimal(str(value)),
         "data": datetime(2026, 10, 19, tzinfo=timezone.utc),
-        "itens": [
-            {
-                "descricao": description,
-                "quantidade": Decimal("10"),
-            }
+        "itens": items
+        or [
+            normalized_order_item(
+                description=description,
+                quantity=quantity,
+                unit_price=unit_price,
+                total_price=total_price,
+                unit=unit,
+            )
         ],
-        "raw": make_order(number),
+        "raw": make_order(number, valor=value),
     }
 
 
@@ -99,12 +170,15 @@ async def test_similar_candidates_require_manual_selection(monkeypatch):
 
 
 @pytest.mark.anyio
-async def test_low_confidence_candidate_requires_manual_selection(monkeypatch):
+async def test_financial_divergence_requires_manual_selection(monkeypatch):
     matcher = XMLMatcher(client=None, embedding_service=None)
 
     async def normalize(order):
         return normalized_order(
-            order.pedido, description="PRODUTO COMPLETAMENTE DIFERENTE"
+            order.pedido,
+            description="PRODUTO COMPLETAMENTE DIFERENTE",
+            value=160,
+            unit_price=16,
         )
 
     monkeypatch.setattr(matcher, "_normalizar_pedido", normalize)
@@ -117,22 +191,338 @@ async def test_low_confidence_candidate_requires_manual_selection(monkeypatch):
 
 
 @pytest.mark.anyio
-async def test_generic_description_does_not_receive_fixed_full_confidence(
+async def test_generic_description_does_not_block_exact_objective_match(
     monkeypatch,
 ):
     matcher = XMLMatcher(client=None, embedding_service=None)
 
     async def normalize(order):
-        return normalized_order(order.pedido, description="MATERIAL DE LIMPEZA")
+        return normalized_order(
+            order.pedido,
+            description="MATERIAL DE LIMPEZA",
+        )
 
     monkeypatch.setattr(matcher, "_normalizar_pedido", normalize)
 
     result = await matcher.match(
-        make_xml(description="MATERIAL DE LIMPEZA"), [make_order()]
+        make_xml(
+            description="MATERIAL DE LIMPEZA",
+            unit_price=10,
+            quantity=10,
+        ),
+        [make_order()],
     )
 
+    assert result["tipo"].value == "unico"
+    assert result["confianca"] >= Decimal("0.90")
+
+
+@pytest.mark.anyio
+async def test_completely_different_names_with_exact_financial_data_match(
+    monkeypatch,
+):
+    matcher = XMLMatcher(client=None, embedding_service=None)
+
+    async def normalize(order):
+        return normalized_order(
+            order.pedido,
+            description="PECAS PARA VEICULO DE CARGA",
+            value=250,
+            quantity=10,
+            unit_price=25,
+        )
+
+    monkeypatch.setattr(matcher, "_normalizar_pedido", normalize)
+
+    result = await matcher.match(
+        make_xml(
+            description="TUBO PVC ESGOTO 150MM",
+            quantity=10,
+            unit_price=25,
+            value_total=250,
+        ),
+        [make_order(valor=250)],
+    )
+
+    assert result["tipo"].value == "unico"
+    assert result["pedido"].pedido == "PO001"
+    assert result["scores"]["preco"] == Decimal("1")
+    assert result["scores"]["quantidade"] == Decimal("1")
+    assert result["scores"]["descricao_diagnostico"] < Decimal("0.5")
+
+
+@pytest.mark.anyio
+async def test_similar_names_with_exact_financial_data_match(monkeypatch):
+    matcher = XMLMatcher(client=None, embedding_service=None)
+
+    async def normalize(order):
+        return normalized_order(
+            order.pedido,
+            description="PARAFUSO SEXTAVADO ZINCADO",
+            value=100,
+            quantity=10,
+            unit_price=10,
+        )
+
+    monkeypatch.setattr(matcher, "_normalizar_pedido", normalize)
+
+    result = await matcher.match(
+        make_xml(description="PARAFUSO SEXTAVADO"),
+        [make_order()],
+    )
+
+    assert result["tipo"].value == "unico"
+    assert result["scores"]["descricao_diagnostico"] > Decimal("0.5")
+
+
+@pytest.mark.anyio
+async def test_multiple_different_names_match_by_global_item_evidence(
+    monkeypatch,
+):
+    matcher = XMLMatcher(client=None, embedding_service=None)
+    xml = SimpleNamespace(
+        codigo_fornecedor="FOR001",
+        valor_total_nfe=Decimal("70"),
+        data_emissao=None,
+        created_at=datetime(2026, 10, 20, tzinfo=timezone.utc),
+        items=[
+            make_xml_item("TUBO PVC", quantity="2.5", unit_price=20, unit="M"),
+            make_xml_item("CONEXAO", quantity=2, unit_price=10, unit="UN"),
+        ],
+    )
+
+    async def normalize(order):
+        return normalized_order(
+            order.pedido,
+            items=[
+                normalized_order_item(
+                    "MATERIAL HIDRAULICO",
+                    quantity="2.5",
+                    unit_price=20,
+                    unit="M",
+                ),
+                normalized_order_item(
+                    "PECA INDUSTRIAL",
+                    quantity=2,
+                    unit_price=10,
+                    unit="UN",
+                ),
+            ],
+            value=70,
+        )
+
+    monkeypatch.setattr(matcher, "_normalizar_pedido", normalize)
+
+    result = await matcher.match(xml, [make_order(valor=70)])
+
+    assert result["tipo"].value == "unico"
+    assert result["scores"]["linhas"] == Decimal("1")
+
+
+@pytest.mark.anyio
+async def test_ambiguous_duplicate_lines_require_manual_selection(monkeypatch):
+    matcher = XMLMatcher(client=None, embedding_service=None)
+    xml = SimpleNamespace(
+        codigo_fornecedor="FOR001",
+        valor_total_nfe=Decimal("20"),
+        data_emissao=None,
+        created_at=datetime(2026, 10, 20, tzinfo=timezone.utc),
+        items=[
+            make_xml_item("PRODUTO", quantity=1, unit_price=10),
+            make_xml_item("PRODUTO", quantity=1, unit_price=10),
+        ],
+    )
+
+    async def normalize(order):
+        return normalized_order(
+            order.pedido,
+            items=[
+                normalized_order_item("PRODUTO", quantity=1, unit_price=10),
+                normalized_order_item("PRODUTO", quantity=1, unit_price=10),
+            ],
+            value=20,
+        )
+
+    monkeypatch.setattr(matcher, "_normalizar_pedido", normalize)
+
+    result = await matcher.match(xml, [make_order(valor=20)])
+
     assert result["tipo"].value == "duvida"
-    assert result["confianca"] < Decimal("0.90")
+    assert result["motivo"] == "LINHAS_AMBIGUAS"
+    assert "pedido" not in result
+
+
+@pytest.mark.anyio
+async def test_fractional_quantities_are_compared_without_int_cast(monkeypatch):
+    matcher = XMLMatcher(client=None, embedding_service=None)
+
+    async def normalize(order):
+        return normalized_order(
+            order.pedido,
+            value="8.75",
+            quantity="2.5",
+            unit_price="3.5",
+        )
+
+    monkeypatch.setattr(matcher, "_normalizar_pedido", normalize)
+    xml = make_xml(quantity="2.5", unit_price="3.5", value_total="8.75")
+
+    result = await matcher.match(xml, [make_order(valor="8.75")])
+
+    assert result["tipo"].value == "unico"
+    assert matcher.same_quantity(
+        result={"quantidade": Decimal("2.5")},
+        item=xml.items[0],
+        threshold=Decimal("0.0001"),
+    )
+
+
+@pytest.mark.anyio
+async def test_supplier_is_a_hard_match_constraint(monkeypatch):
+    matcher = XMLMatcher(client=None, embedding_service=None)
+    normalized_calls = []
+
+    async def normalize(order):
+        normalized_calls.append(order.pedido)
+        return normalized_order(order.pedido)
+
+    monkeypatch.setattr(matcher, "_normalizar_pedido", normalize)
+
+    result = await matcher.match(
+        make_xml(),
+        [make_order(supplier="OTHER")],
+    )
+
+    assert result["tipo"].value == "nao_encontrado"
+    assert result["motivo"] == "SEM_CANDIDATOS_DO_FORNECEDOR"
+    assert normalized_calls == []
+
+
+@pytest.mark.anyio
+async def test_global_assignment_uses_objective_values_not_input_order():
+    matcher = XMLMatcher(client=None, embedding_service=None)
+    xml_ten = make_xml_item("PRODUTO A", quantity=1, unit_price=10)
+    xml_twenty = make_xml_item("PRODUTO B", quantity=1, unit_price=20)
+    order_twenty = MatchExtra(
+        nome="DESCRICAO X",
+        quantidade=1,
+        valor_unitario=20,
+        unidade="UN",
+        linha=2000,
+        item_referencia="P2",
+    )
+    order_ten = MatchExtra(
+        nome="DESCRICAO Y",
+        quantidade=1,
+        valor_unitario=10,
+        unidade="UN",
+        linha=1000,
+        item_referencia="P1",
+    )
+
+    assignments, issues = match_xml_items_to_order(
+        [order_twenty, order_ten],
+        [xml_ten, xml_twenty],
+        matcher,
+    )
+
+    assert issues == []
+    assert assignments[0] is xml_twenty
+    assert assignments[1] is xml_ten
+
+
+def test_single_invoice_line_cannot_choose_between_identical_order_lines():
+    matcher = XMLMatcher(client=None, embedding_service=None)
+    item = make_xml_item("PRODUTO", quantity=1, unit_price=10)
+    results = [
+        MatchExtra(
+            nome="DESCRICAO GENERICA",
+            quantidade=1,
+            valor_unitario=10,
+            unidade="UN",
+            linha=1000,
+            item_referencia="P1",
+        ),
+        MatchExtra(
+            nome="DESCRICAO GENERICA",
+            quantidade=1,
+            valor_unitario=10,
+            unidade="UN",
+            linha=2000,
+            item_referencia="P2",
+        ),
+    ]
+
+    assignment = matcher.assign_items([item], results)
+
+    assert assignment["ambiguous"] is True
+    assert {issue["motivo"] for issue in assignment["issues"]} == {"LINHAS_AMBIGUAS"}
+
+
+def test_issue_date_is_preferred_over_record_creation_date():
+    matcher = XMLMatcher(client=None, embedding_service=None)
+    emission_date = datetime(2026, 9, 1, 10, 30, tzinfo=timezone.utc)
+
+    normalized = matcher._normalizar_nf(make_xml(data_emissao=emission_date))
+
+    assert normalized["data"] == emission_date
+    assert matcher._normalizar_nf(make_xml())["data"] == datetime(
+        2026, 10, 20, tzinfo=timezone.utc
+    )
+
+
+def test_xml_item_schema_preserves_decimal_quantities():
+    item = NFeItemSchema.from_extracted_data(
+        {
+            "codigo": "123",
+            "descricao": "MATERIAL",
+            "quantidade": "2.7500",
+            "valor_unitario": "3.3333",
+            "valor_total": "9.166575",
+        }
+    )
+
+    assert item.quantidade == Decimal("2.7500")
+    assert isinstance(item.quantidade, Decimal)
+
+
+@pytest.mark.anyio
+async def test_repository_persists_xml_issue_date(monkeypatch):
+    class RepositorySession:
+        def add(self, model):
+            self.model = model
+
+        async def flush(self):
+            pass
+
+    session = RepositorySession()
+    repository = XMLImportRepository(session)
+    emission_date = datetime(2026, 9, 1, 10, 30, tzinfo=timezone.utc)
+
+    async def no_existing_xml(chave_nfe):
+        return None
+
+    monkeypatch.setattr(repository, "get_by_chave_nfe", no_existing_xml)
+    schema = SimpleNamespace(
+        chave_nfe="1" * 44,
+        numero_nfe="123",
+        serie_nfe="1",
+        cnpj_emissor="43338797000144",
+        razao_social_emissor="FORNECEDOR",
+        valor_total_nfe=Decimal("100"),
+        data_emissao=emission_date,
+        razao_social_destinatario="DESTINATARIO",
+        cnpj_destinatario="21373906634",
+        tracking_id=1,
+        codigo_fornecedor="FOR001",
+        same_uf=True,
+        estabelecimento="DM001",
+        fornecedor_status="EXISTENTE",
+    )
+
+    model = await repository.create(schema)
+
+    assert model.data_emissao == emission_date
 
 
 @pytest.mark.anyio
@@ -563,7 +953,11 @@ async def test_confirmed_order_continues_existing_item_validation(monkeypatch):
         async def match_itens(self, payload):
             return [result]
 
-    monkeypatch.setattr(jobs, "find_best_xml_item", lambda *args: item)
+    monkeypatch.setattr(
+        jobs,
+        "match_xml_items_to_order",
+        lambda *args: ({0: item}, []),
+    )
 
     await jobs._validate_purchase_order(
         event=event,
@@ -577,6 +971,84 @@ async def test_confirmed_order_continues_existing_item_validation(monkeypatch):
     assert len(saved_match_results) == 1
     assert len(created_events) == 1
     assert created_events[0].event_type == "receipt_created"
+
+
+@pytest.mark.anyio
+async def test_ambiguous_line_assignment_stops_before_side_effects(monkeypatch):
+    saved_orders = []
+    saved_matches = []
+    created_events = []
+
+    class FakePurchaseOrderService:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def save_purchase_order(self, **kwargs):
+            saved_orders.append(kwargs)
+
+    class FakeMatchResultService:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def save_match_result(self, **kwargs):
+            saved_matches.append(kwargs)
+
+    class FakeOutboxService:
+        async def create(self, event):
+            created_events.append(event)
+
+    class FakeMatcher:
+        async def match_itens(self, payload):
+            return [
+                MatchExtra(
+                    nome="PRODUTO",
+                    quantidade=Decimal("1"),
+                    valor_unitario=Decimal("10"),
+                    unidade="UN",
+                    linha=1000,
+                    item_referencia="P1",
+                    codigo_fornecedor="FOR001",
+                )
+            ]
+
+    monkeypatch.setattr(jobs, "PurchaseOrderService", FakePurchaseOrderService)
+    monkeypatch.setattr(jobs, "MatchResultService", FakeMatchResultService)
+    monkeypatch.setattr(
+        jobs,
+        "match_xml_items_to_order",
+        lambda *args: ({}, [{"motivo": "LINHAS_AMBIGUAS"}]),
+    )
+
+    tracking = SimpleNamespace(
+        id=10,
+        status=None,
+        tracking_code="DOC001",
+        message=None,
+    )
+    xml_model = SimpleNamespace(
+        id=5,
+        status=None,
+        items=[make_xml_item("PRODUTO", quantity=1, unit_price=10)],
+    )
+    event = SimpleNamespace(
+        session=FakeSession(),
+        tracking_model=tracking,
+        x3_client=None,
+        outbox_service=FakeOutboxService(),
+    )
+
+    await jobs._validate_purchase_order(
+        event=event,
+        xml_import_model=xml_model,
+        order="PO001",
+        operacao_fiscal="133",
+        matcher=FakeMatcher(),
+    )
+
+    assert tracking.status == FiscalDocumentStatus.ORDER_SELECTION_PENDING
+    assert saved_orders == []
+    assert saved_matches == []
+    assert created_events == []
 
 
 @pytest.mark.anyio
@@ -637,7 +1109,6 @@ async def test_uncertain_automatic_match_stops_without_side_events(monkeypatch):
 
     monkeypatch.setattr(jobs, "XMLImportService", FakeXMLImportService)
     monkeypatch.setattr(jobs, "PurchaseOrderService", FakePurchaseOrderService)
-    monkeypatch.setattr(jobs, "EmbeddingService", lambda: None)
     monkeypatch.setattr(jobs, "XMLMatcher", FakeMatcher)
 
     async def supplier_orders(*args, **kwargs):

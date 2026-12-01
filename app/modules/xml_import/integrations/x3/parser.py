@@ -54,7 +54,7 @@ def parser_total_results(payload: dict) -> int | None:
     total = payload.get("$totalResults")
     try:
         return int(total) if total is not None else None
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
 
 
@@ -74,6 +74,7 @@ def parser_x3_to_product(
             nome=d.get("PLMITMREF"),
             quantidade=d.get("QTYUOM"),
             valor_unitario=d.get("GROPRI"),
+            unidade=d.get("STU") or d.get("UOM") or d.get("UOMSTU"),
             codigo_fiscal=d.get("XQCFOP"),
             codigo_fornecedor=d.get("BPSNUM"),
             variacao_codigo_fiscal=d.get("XQVARCFOP"),

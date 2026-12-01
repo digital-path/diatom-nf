@@ -1,5 +1,3 @@
-from decimal import Decimal
-
 from app.workers.schemas.app import ProductCreate, ProductRow
 
 from app.modules.purchase_order.service import PurchaseOrderService
@@ -111,35 +109,25 @@ def generic_item(items: list[MatchExtra]) -> MatchExtra | None:
 def find_best_xml_item(
     result: MatchExtra, items: list[XMLImportItems], matcher: XMLMatcher
 ):
-    best_item = None
-    best_score = 0
-    result_data = result.model_dump().copy()
+    assignment = matcher.assign_items(items, [result])
+    if assignment["ambiguous"] or not assignment["assignments"]:
+        return None
 
-    for item in items:
-        score = 0
+    matches = assignment["assignments"]
+    if len(matches) != 1:
+        return None
+    return items[matches[0]["xml_index"]]
 
-        try:
-            if matcher.same_item(
-                result=result_data, item=item, threshold=Decimal("0.65")
-            ):
-                score += 4
-        except Exception:
-            pass
 
-        try:
-            if matcher.same_value(result=result_data, item=item):
-                score += 2
-        except Exception:
-            pass
-
-        try:
-            if matcher.same_quantity(result=result_data, item=item):
-                score += 2
-        except Exception:
-            pass
-
-        if score > best_score:
-            best_item = item
-            best_score = score
-
-    return best_item if best_score else None
+def match_xml_items_to_order(
+    results: list[MatchExtra],
+    items: list[XMLImportItems],
+    matcher: XMLMatcher,
+) -> tuple[dict[int, XMLImportItems], list[dict]]:
+    """Associate all invoice lines to order lines in one global assignment."""
+    assignment = matcher.assign_items(items, results)
+    assignments = {
+        match["order_index"]: items[match["xml_index"]]
+        for match in assignment["assignments"]
+    }
+    return assignments, assignment["issues"]

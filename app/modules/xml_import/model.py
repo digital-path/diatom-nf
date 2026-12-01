@@ -12,7 +12,6 @@ from sqlalchemy import (
     Numeric,
     String,
     func,
-    UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -49,6 +48,11 @@ class XMLImportModel(Base):
     )
     valor_total_nfe: Mapped[Decimal] = mapped_column(
         Numeric(15, 2), nullable=False, comment="Valor total da NFe"
+    )
+    data_emissao: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        comment="Data de emissão da NF-e extraída do XML",
     )
     razao_social_destinatario: Mapped[str] = mapped_column(
         nullable=False, comment="Nome do destinatário"

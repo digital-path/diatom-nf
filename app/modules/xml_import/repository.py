@@ -11,6 +11,7 @@ from app.modules.xml_import.schemas.nfe_55_schema import NFeSchema
 from app.shared.models.tracking import DocumentTrackingModel
 from app.shared.repositories.repository import BaseRepository
 
+
 def parser_linha_value(linha: str) -> int:
     if not linha:
         return None
@@ -44,6 +45,7 @@ class XMLImportRepository(BaseRepository[XMLImportModel]):
             cnpj_emissor=xml_import.cnpj_emissor,
             razao_social_emissor=xml_import.razao_social_emissor,
             valor_total_nfe=xml_import.valor_total_nfe,
+            data_emissao=getattr(xml_import, "data_emissao", None),
             razao_social_destinatario=xml_import.razao_social_destinatario,
             cnpj_destinatario=xml_import.cnpj_destinatario,
             tracking_id=xml_import.tracking_id,
@@ -157,7 +159,10 @@ class MatchResultRepository(BaseRepository[ItemMatchResult]):
         if item_match_result:
             return item_match_result
         data.linha = parser_linha_value(data.linha)
-        obj = ItemMatchResult(item_id=item_id, **data.model_dump(exclude=("codigo_fornecedor")))
+        obj = ItemMatchResult(
+            item_id=item_id,
+            **data.model_dump(exclude={"codigo_fornecedor", "unidade", "valor_total"}),
+        )
         self.session.add(obj)
         return obj
 
@@ -195,7 +200,9 @@ class MatchResultRepository(BaseRepository[ItemMatchResult]):
         if not model:
             raise ValueError("Item não encontrado")
 
-        for key, value in item.model_dump().items():
+        for key, value in item.model_dump(
+            exclude={"codigo_fornecedor", "unidade", "valor_total"}
+        ).items():
             setattr(model, key, value)
         model.linha = linha
         return item

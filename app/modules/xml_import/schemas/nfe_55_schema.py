@@ -45,7 +45,7 @@ class NFeItemSchema(BaseItemSchema):
     cest: Optional[str] = None
     cfop: Optional[str] = None
     unidade: Optional[str] = None
-    quantidade: float
+    quantidade: Decimal
     valor_unitario: Decimal
     valor_total: Decimal
 

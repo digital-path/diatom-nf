@@ -110,7 +110,9 @@ def map_xml(tracking) -> XMLSchema:
     return XMLSchema(
         numero=tracking.tracking_code,
         serie=xml_import.serie_nfe,
-        dataEmissao=_format_date(xml_import.created_at),
+        dataEmissao=_format_date(
+            getattr(xml_import, "data_emissao", None) or xml_import.created_at
+        ),
         fornecedor=xml_import.razao_social_emissor,
         cnpj=xml_import.cnpj_emissor,
         pedidoRef=was_created,

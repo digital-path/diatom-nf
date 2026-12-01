@@ -34,14 +34,17 @@ from app.modules.xml_import.integrations.x3.parser import (
 )
 from app.modules.xml_import.model import ItemMatchResult
 from app.modules.xml_import.service import (
-    EmbeddingService,
     MatchResultService,
     XMLImportService,
     XMLMatcher,
 )
 from app.workers.event_types import OutboxEventType
 
-from app.workers.helper import find_best_xml_item, generic_item, process_item
+from app.workers.helper import (
+    generic_item,
+    match_xml_items_to_order,
+    process_item,
+)
 from app.workers.schemas.match import MatchExtra
 from app.workers.util import backoff_seconds
 
@@ -69,9 +72,33 @@ async def _validate_purchase_order(
     match_result_service = MatchResultService(session=session)
     engine = DivergenceEngine()
 
-    tracking_model.status = FiscalDocumentStatus.ORDER_FOUND
     logger.info(f"Validando pedido {order} | Operação fiscal: {operacao_fiscal}")
     results = await matcher.match_itens({"pedido": order})
+    ordered_results = sorted(results or [], key=lambda row: row.linha or 0)
+    item_assignments, assignment_issues = match_xml_items_to_order(
+        ordered_results,
+        xml_import_model.items,
+        matcher,
+    )
+
+    if assignment_issues or len(item_assignments) != len(xml_import_model.items):
+        tracking_model.status = FiscalDocumentStatus.ORDER_SELECTION_PENDING
+        xml_import_model.status = XMLStatus.PENDENTE
+        tracking_model.message = (
+            "As linhas do pedido não puderam ser associadas sem ambiguidade. "
+            "Revise manualmente a correspondência."
+        )
+        logger.warning(
+            f"Pedido {order}: associação de linhas requer revisão manual. "
+            f"Problemas={assignment_issues} "
+            f"associadas={len(item_assignments)}/"
+            f"{len(xml_import_model.items)}"
+        )
+        session.add(tracking_model)
+        session.add(xml_import_model)
+        return
+
+    tracking_model.status = FiscalDocumentStatus.ORDER_FOUND
     xml_import_model.status = XMLStatus.VALIDADO
     await purchase_order_service.save_purchase_order(
         purchase_order_data=order,
@@ -82,15 +109,9 @@ async def _validate_purchase_order(
 
     match_found = False
     all_rule_results = []
-    unmatched_items = sorted(xml_import_model.items, key=lambda xml_item: xml_item.id)
 
-    for index, result in enumerate(
-        sorted(results or [], key=lambda row: row.linha or 0)
-    ):
-        item = find_best_xml_item(result, unmatched_items, matcher)
-
-        if item is None and index < len(unmatched_items):
-            item = unmatched_items[index]
+    for index, result in enumerate(ordered_results):
+        item = item_assignments.get(index)
 
         if item is None:
             logger.warning(
@@ -99,7 +120,6 @@ async def _validate_purchase_order(
             )
             continue
 
-        unmatched_items.remove(item)
         match_found = True
 
         value_result = engine.evaluate_valor(result, item)
@@ -171,8 +191,7 @@ async def find_purchase_order(event: OutboxContext) -> None:
 
     xml_import_service = XMLImportService(session=session, client=client)
     purchase_order_service = PurchaseOrderService(session=session, client=client)
-    embedding_service = EmbeddingService()
-    matcher = XMLMatcher(client=client, embedding_service=embedding_service)
+    matcher = XMLMatcher(client=client, embedding_service=None)
 
     xml_import_model = await xml_import_service.find_outbox_by_id(
         id=evento.aggregate_id
