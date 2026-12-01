@@ -13,7 +13,10 @@ class XMLItemSchema(BaseModel):
     codigo: str
     descricao: Optional[str]
     quantidade: Optional[float]
+    unidade: Optional[str] = None
     valorUnitario: Optional[float]
+    valorTotal: Optional[float] = None
+    cfop: Optional[str] = None
 
 
 class ValidationResultSchema(BaseModel):

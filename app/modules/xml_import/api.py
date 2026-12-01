@@ -1,5 +1,6 @@
 import json
 import re
+from decimal import Decimal
 
 import httpx
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
@@ -30,6 +31,8 @@ from app.modules.xml_import.integrations.x3.http.query import (
 from app.modules.xml_import.rules import map_validacao_response
 from app.modules.xml_import.schemas.nfe_55_schema import ActionRequest, NFeSchema
 from app.modules.xml_import.schemas.response_schema import (
+    PurchaseOrderItemsResponseSchema,
+    PurchaseOrderItemSchema,
     PurchaseOrderOptionSchema,
     PurchaseOrdersPageSchema,
     ResponseSchema,
@@ -41,6 +44,33 @@ from app.workers.event_types import OutboxEventType
 
 router = APIRouter(prefix="/api/v1/xml", tags=["XML API"])
 PURCHASE_ORDER_PATTERN = re.compile(r"^[A-Za-z0-9._/-]{1,50}$")
+SAFE_PURCHASE_ORDER_PATTERN = re.compile(
+    r"^(?!(?:.*\.\.|.*//))[A-Za-z0-9][A-Za-z0-9._/-]{0,49}$"
+)
+
+
+def _map_purchase_order_item(item) -> PurchaseOrderItemSchema:
+    valor_total = item.valor_total
+    valor_total_calculado = False
+    if (
+        valor_total is None
+        and item.quantidade is not None
+        and item.valor_unitario is not None
+    ):
+        valor_total = Decimal(str(item.quantidade)) * Decimal(str(item.valor_unitario))
+        valor_total_calculado = True
+
+    return PurchaseOrderItemSchema(
+        codigo=item.item_referencia,
+        descricao=item.nome,
+        linha=item.linha,
+        quantidade=item.quantidade,
+        unidade=item.unidade,
+        valor_unitario=item.valor_unitario,
+        valor_total=valor_total,
+        valor_total_calculado=valor_total_calculado,
+        cfop=item.codigo_fiscal,
+    )
 
 
 def method_payment_to_bool(value: str) -> bool:
@@ -207,7 +237,7 @@ async def list_purchase_orders(
             status_code=503,
             detail="O ERP está indisponível; tente novamente em instantes",
         ) from exc
-    except ValueError as exc:
+    except (ValueError, TypeError, KeyError) as exc:
         logger.error(f"Resposta inválida ao listar pedidos para a nota {xml_id}: {exc}")
         raise HTTPException(
             status_code=502,
@@ -230,6 +260,114 @@ async def list_purchase_orders(
         has_more=result.next_cursor is not None,
         next_cursor=result.next_cursor,
         total_results=result.total_results,
+    )
+
+
+@router.get(
+    "/validacao/{xml_id}/purchase-orders/{numero_pedido}/items",
+    response_model=PurchaseOrderItemsResponseSchema,
+)
+async def get_purchase_order_items(
+    xml_id: int,
+    numero_pedido: str,
+    session: AsyncSession = Depends(get_session),
+    x3_client: X3HttpClient = Depends(get_x3_client),
+):
+    tracking = await _get_tracking(
+        tracking_service=TrackingService(session, x3_client),
+        xml_id=xml_id,
+    )
+    xml_import = tracking.xml_import
+
+    if tracking.status not in {
+        FiscalDocumentStatus.ORDER_SELECTION_PENDING,
+        FiscalDocumentStatus.ORDER_NOT_FOUND,
+    }:
+        raise HTTPException(
+            status_code=409,
+            detail="A nota não está aguardando seleção manual de pedido",
+        )
+
+    if not SAFE_PURCHASE_ORDER_PATTERN.fullmatch(numero_pedido):
+        raise HTTPException(status_code=422, detail="Número do pedido inválido")
+
+    try:
+        order_summary = await get_order_summary_for_supplier(
+            xml_import.cnpj_emissor,
+            numero_pedido,
+            x3_client,
+        )
+    except httpx.HTTPError as exc:
+        logger.error(
+            f"Erro ao consultar o pedido {numero_pedido} para a nota {xml_id}: {exc}"
+        )
+        raise HTTPException(
+            status_code=503,
+            detail="O ERP está indisponível; tente novamente em instantes",
+        ) from exc
+    except (ValueError, TypeError, KeyError) as exc:
+        logger.error(f"Resposta inválida ao consultar o pedido {numero_pedido}: {exc}")
+        raise HTTPException(
+            status_code=502,
+            detail="O ERP retornou uma resposta inválida para o pedido",
+        ) from exc
+
+    if (
+        not order_summary
+        or order_summary.codigo_fornecedor != xml_import.codigo_fornecedor
+    ):
+        logger.warning(
+            f"Pedido {numero_pedido} não pertence ao fornecedor "
+            f"{xml_import.codigo_fornecedor} da nota {xml_id}"
+        )
+        raise HTTPException(
+            status_code=404,
+            detail="Pedido não encontrado para o fornecedor desta nota",
+        )
+
+    try:
+        order_items = await get_order_by_order_number(numero_pedido, x3_client)
+    except httpx.HTTPError as exc:
+        logger.error(
+            f"Erro ao consultar itens do pedido {numero_pedido} para a nota "
+            f"{xml_id}: {exc}"
+        )
+        raise HTTPException(
+            status_code=503,
+            detail="O ERP está indisponível; tente novamente em instantes",
+        ) from exc
+    except (ValueError, TypeError, KeyError) as exc:
+        logger.error(
+            f"Resposta inválida ao consultar itens do pedido {numero_pedido}: {exc}"
+        )
+        raise HTTPException(
+            status_code=502,
+            detail="O ERP retornou uma resposta inválida para os itens do pedido",
+        ) from exc
+
+    if not order_items:
+        raise HTTPException(
+            status_code=404,
+            detail="O pedido não possui itens disponíveis para visualização",
+        )
+
+    supplier_codes = {
+        item.codigo_fornecedor for item in order_items if item.codigo_fornecedor
+    }
+    if supplier_codes != {xml_import.codigo_fornecedor}:
+        logger.warning(
+            f"Itens do pedido {numero_pedido} não pertencem ao fornecedor "
+            f"{xml_import.codigo_fornecedor} da nota {xml_id}"
+        )
+        raise HTTPException(
+            status_code=422,
+            detail="O pedido selecionado não pertence ao fornecedor da nota",
+        )
+
+    return PurchaseOrderItemsResponseSchema(
+        numero_pedido=numero_pedido,
+        codigo_fornecedor=order_summary.codigo_fornecedor,
+        items=[_map_purchase_order_item(item) for item in order_items],
     )
 
 

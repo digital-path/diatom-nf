@@ -64,7 +64,10 @@ def map_xml_items(xml_import) -> List[XMLItemSchema]:
             codigo=item.product_code,
             descricao=item.product_description,
             quantidade=item.quantity,
+            unidade=item.unit,
             valorUnitario=item.unit_price,
+            valorTotal=item.total_price,
+            cfop=item.codigo_cfop,
         )
         for item in xml_import.items
     ]

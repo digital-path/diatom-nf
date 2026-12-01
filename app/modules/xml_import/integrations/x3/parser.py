@@ -67,6 +67,14 @@ def parser_x3_to_product(
 
     if not data:
         return None
+
+    def line_total(row: dict[str, str]) -> str | None:
+        for field in ("NETTOT", "LINAMT", "AMT", "TOTLIN"):
+            value = row.get(field)
+            if value not in (None, ""):
+                return value
+        return None
+
     return [
         MatchExtra(
             linha=d["POPLIN"],
@@ -74,6 +82,7 @@ def parser_x3_to_product(
             nome=d.get("PLMITMREF"),
             quantidade=d.get("QTYUOM"),
             valor_unitario=d.get("GROPRI"),
+            valor_total=line_total(d),
             unidade=d.get("STU") or d.get("UOM") or d.get("UOMSTU"),
             codigo_fiscal=d.get("XQCFOP"),
             codigo_fornecedor=d.get("BPSNUM"),

@@ -16,8 +16,12 @@ from app.modules.xml_import.integrations.x3.http.query import (
     PurchaseOrdersPage,
     get_purchase_orders_page,
 )
-from app.modules.xml_import.integrations.x3.parser import Pedidos
+from app.modules.xml_import.integrations.x3.parser import (
+    Pedidos,
+    parser_x3_to_product,
+)
 from app.modules.xml_import.repository import XMLImportRepository
+from app.modules.xml_import.rules import map_xml_items
 from app.modules.xml_import.schemas.nfe_55_schema import ActionRequest, NFeItemSchema
 from app.modules.xml_import.service import XMLMatcher
 from app.workers import jobs
@@ -320,7 +324,7 @@ async def test_multiple_different_names_match_by_global_item_evidence(
 
 
 @pytest.mark.anyio
-async def test_ambiguous_duplicate_lines_require_manual_selection(monkeypatch):
+async def test_duplicate_objective_lines_remain_automatic(monkeypatch):
     matcher = XMLMatcher(client=None, embedding_service=None)
     xml = SimpleNamespace(
         codigo_fornecedor="FOR001",
@@ -347,9 +351,8 @@ async def test_ambiguous_duplicate_lines_require_manual_selection(monkeypatch):
 
     result = await matcher.match(xml, [make_order(valor=20)])
 
-    assert result["tipo"].value == "duvida"
-    assert result["motivo"] == "LINHAS_AMBIGUAS"
-    assert "pedido" not in result
+    assert result["tipo"].value == "unico"
+    assert result["pedido"].pedido == "PO001"
 
 
 @pytest.mark.anyio
@@ -431,7 +434,7 @@ async def test_global_assignment_uses_objective_values_not_input_order():
     assert assignments[1] is xml_ten
 
 
-def test_single_invoice_line_cannot_choose_between_identical_order_lines():
+def test_identical_order_lines_do_not_block_xml_association():
     matcher = XMLMatcher(client=None, embedding_service=None)
     item = make_xml_item("PRODUTO", quantity=1, unit_price=10)
     results = [
@@ -454,9 +457,12 @@ def test_single_invoice_line_cannot_choose_between_identical_order_lines():
     ]
 
     assignment = matcher.assign_items([item], results)
+    assignments, issues = match_xml_items_to_order(results, [item], matcher)
 
     assert assignment["ambiguous"] is True
-    assert {issue["motivo"] for issue in assignment["issues"]} == {"LINHAS_AMBIGUAS"}
+    assert issues == []
+    assert len(assignments) == 1
+    assert list(assignments.values()) == [item]
 
 
 def test_issue_date_is_preferred_over_record_creation_date():
@@ -718,6 +724,248 @@ async def test_empty_order_list_returns_empty_options(monkeypatch):
 
 
 @pytest.mark.anyio
+async def test_order_items_endpoint_returns_purchase_and_xml_fields(monkeypatch):
+    api = __import__("app.modules.xml_import.api", fromlist=["*"])
+    tracking = make_tracking()
+    tracking.xml_import.items = [
+        SimpleNamespace(
+            product_code="789",
+            product_description="TUBO PVC ESGOTO 150MM",
+            quantity=Decimal("10"),
+            unit="UN",
+            unit_price=Decimal("25"),
+            total_price=Decimal("250"),
+            codigo_cfop="5102",
+        )
+    ]
+
+    monkeypatch.setattr(
+        api, "TrackingService", lambda session, client: FakeTrackingService(tracking)
+    )
+
+    async def correct_summary(cnpj, order_number, client):
+        return make_order(order_number, valor=250)
+
+    async def order_items(order_number, client):
+        return [
+            MatchExtra(
+                nome="PECAS PARA VEICULO DE CARGA",
+                quantidade=Decimal("10"),
+                unidade="UN",
+                valor_unitario=Decimal("25"),
+                linha=1000,
+                item_referencia="P1",
+                codigo_fornecedor="FOR001",
+                codigo_fiscal="5102",
+            )
+        ]
+
+    monkeypatch.setattr(api, "get_order_summary_for_supplier", correct_summary)
+    monkeypatch.setattr(api, "get_order_by_order_number", order_items)
+
+    response = await api.get_purchase_order_items(
+        xml_id=10,
+        numero_pedido="PO001",
+        session=FakeSession(),
+        x3_client=None,
+    )
+
+    assert response.numero_pedido == "PO001"
+    assert response.items[0].descricao == "PECAS PARA VEICULO DE CARGA"
+    assert response.items[0].quantidade == Decimal("10")
+    assert response.items[0].unidade == "UN"
+    assert response.items[0].valor_unitario == Decimal("25")
+    assert response.items[0].valor_total == Decimal("250")
+    assert response.items[0].valor_total_calculado is True
+
+    xml_items = map_xml_items(tracking.xml_import)
+    assert xml_items[0].unidade == "UN"
+    assert xml_items[0].valorTotal == 250
+    assert xml_items[0].cfop == "5102"
+
+
+@pytest.mark.anyio
+async def test_order_items_endpoint_rejects_other_supplier(monkeypatch):
+    api = __import__("app.modules.xml_import.api", fromlist=["*"])
+    tracking = make_tracking()
+
+    monkeypatch.setattr(
+        api, "TrackingService", lambda session, client: FakeTrackingService(tracking)
+    )
+
+    async def wrong_summary(cnpj, order_number, client):
+        return make_order(order_number, supplier="OTHER")
+
+    monkeypatch.setattr(api, "get_order_summary_for_supplier", wrong_summary)
+
+    with pytest.raises(HTTPException) as exc:
+        await api.get_purchase_order_items(
+            xml_id=10,
+            numero_pedido="PO001",
+            session=FakeSession(),
+            x3_client=None,
+        )
+
+    assert exc.value.status_code == 404
+
+
+@pytest.mark.anyio
+async def test_order_items_endpoint_rejects_items_from_other_supplier(monkeypatch):
+    api = __import__("app.modules.xml_import.api", fromlist=["*"])
+    tracking = make_tracking()
+
+    monkeypatch.setattr(
+        api, "TrackingService", lambda session, client: FakeTrackingService(tracking)
+    )
+
+    async def correct_summary(cnpj, order_number, client):
+        return make_order(order_number)
+
+    async def wrong_items(order_number, client):
+        return [
+            MatchExtra(
+                nome="PRODUTO",
+                quantidade=Decimal("1"),
+                valor_unitario=Decimal("10"),
+                linha=1000,
+                item_referencia="P1",
+                codigo_fornecedor="OTHER",
+            )
+        ]
+
+    monkeypatch.setattr(api, "get_order_summary_for_supplier", correct_summary)
+    monkeypatch.setattr(api, "get_order_by_order_number", wrong_items)
+
+    with pytest.raises(HTTPException) as exc:
+        await api.get_purchase_order_items(
+            xml_id=10,
+            numero_pedido="PO001",
+            session=FakeSession(),
+            x3_client=None,
+        )
+
+    assert exc.value.status_code == 422
+
+
+@pytest.mark.anyio
+async def test_order_items_endpoint_handles_empty_order(monkeypatch):
+    api = __import__("app.modules.xml_import.api", fromlist=["*"])
+    tracking = make_tracking()
+
+    monkeypatch.setattr(
+        api, "TrackingService", lambda session, client: FakeTrackingService(tracking)
+    )
+
+    async def correct_summary(cnpj, order_number, client):
+        return make_order(order_number)
+
+    async def empty_items(order_number, client):
+        return None
+
+    monkeypatch.setattr(api, "get_order_summary_for_supplier", correct_summary)
+    monkeypatch.setattr(api, "get_order_by_order_number", empty_items)
+
+    with pytest.raises(HTTPException) as exc:
+        await api.get_purchase_order_items(
+            xml_id=10,
+            numero_pedido="PO001",
+            session=FakeSession(),
+            x3_client=None,
+        )
+
+    assert exc.value.status_code == 404
+    assert "não possui itens" in exc.value.detail
+
+
+@pytest.mark.anyio
+async def test_order_items_endpoint_handles_erp_timeout(monkeypatch):
+    api = __import__("app.modules.xml_import.api", fromlist=["*"])
+    tracking = make_tracking()
+
+    monkeypatch.setattr(
+        api, "TrackingService", lambda session, client: FakeTrackingService(tracking)
+    )
+
+    async def timeout(cnpj, order_number, client):
+        raise httpx.ReadTimeout("timeout")
+
+    monkeypatch.setattr(api, "get_order_summary_for_supplier", timeout)
+
+    with pytest.raises(HTTPException) as exc:
+        await api.get_purchase_order_items(
+            xml_id=10,
+            numero_pedido="PO001",
+            session=FakeSession(),
+            x3_client=None,
+        )
+
+    assert exc.value.status_code == 503
+
+
+@pytest.mark.anyio
+async def test_order_items_endpoint_requires_order_selection_status(monkeypatch):
+    api = __import__("app.modules.xml_import.api", fromlist=["*"])
+    tracking = make_tracking()
+    tracking.status = FiscalDocumentStatus.ORDER_FOUND
+
+    monkeypatch.setattr(
+        api, "TrackingService", lambda session, client: FakeTrackingService(tracking)
+    )
+
+    with pytest.raises(HTTPException) as exc:
+        await api.get_purchase_order_items(
+            xml_id=10,
+            numero_pedido="PO001",
+            session=FakeSession(),
+            x3_client=None,
+        )
+
+    assert exc.value.status_code == 409
+
+
+@pytest.mark.anyio
+async def test_order_items_endpoint_rejects_invalid_order_number(monkeypatch):
+    api = __import__("app.modules.xml_import.api", fromlist=["*"])
+    tracking = make_tracking()
+
+    monkeypatch.setattr(
+        api, "TrackingService", lambda session, client: FakeTrackingService(tracking)
+    )
+
+    with pytest.raises(HTTPException) as exc:
+        await api.get_purchase_order_items(
+            xml_id=10,
+            numero_pedido="../outro-pedido",
+            session=FakeSession(),
+            x3_client=None,
+        )
+
+    assert exc.value.status_code == 422
+
+
+def test_x3_item_parser_preserves_explicit_line_total():
+    items = parser_x3_to_product(
+        {
+            "$resources": [
+                {
+                    "POPLIN": "1000",
+                    "ITMREF": "P1",
+                    "PLMITMREF": "PECAS PARA VEICULO",
+                    "QTYUOM": "2.5",
+                    "GROPRI": "4",
+                    "NETTOT": "10",
+                    "STU": "UN",
+                    "BPSNUM": "FOR001",
+                }
+            ]
+        }
+    )
+
+    assert items[0].valor_total == Decimal("10")
+    assert items[0].quantidade == Decimal("2.5")
+
+
+@pytest.mark.anyio
 async def test_erp_timeout_returns_service_unavailable(monkeypatch):
     api = __import__("app.modules.xml_import.api", fromlist=["*"])
     tracking = make_tracking()
@@ -891,6 +1139,47 @@ def test_page_size_above_limit_is_rejected_by_api(monkeypatch):
     assert response.status_code == 422
 
 
+def test_purchase_order_items_endpoint_is_available_via_http(monkeypatch):
+    api = __import__("app.modules.xml_import.api", fromlist=["*"])
+    tracking = make_tracking()
+    app = FastAPI()
+    app.include_router(api.router)
+
+    app.dependency_overrides[api.get_session] = lambda: FakeSession()
+    app.dependency_overrides[api.get_x3_client] = lambda: None
+    monkeypatch.setattr(
+        api, "TrackingService", lambda session, client: FakeTrackingService(tracking)
+    )
+
+    async def correct_summary(cnpj, order_number, client):
+        return make_order(order_number)
+
+    async def order_items(order_number, client):
+        return [
+            MatchExtra(
+                nome="PECAS PARA VEICULO",
+                quantidade=Decimal("10"),
+                unidade="UN",
+                valor_unitario=Decimal("10"),
+                linha=1000,
+                item_referencia="P1",
+                codigo_fornecedor="FOR001",
+            )
+        ]
+
+    monkeypatch.setattr(api, "get_order_summary_for_supplier", correct_summary)
+    monkeypatch.setattr(api, "get_order_by_order_number", order_items)
+
+    with TestClient(app) as client:
+        response = client.get("/api/v1/xml/validacao/10/purchase-orders/PO001/items")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["numero_pedido"] == "PO001"
+    assert payload["items"][0]["valor_total"] == "100"
+    assert payload["items"][0]["valor_total_calculado"] is True
+
+
 @pytest.mark.anyio
 async def test_confirmed_order_continues_existing_item_validation(monkeypatch):
     saved_match_results = []
@@ -974,7 +1263,84 @@ async def test_confirmed_order_continues_existing_item_validation(monkeypatch):
 
 
 @pytest.mark.anyio
-async def test_ambiguous_line_assignment_stops_before_side_effects(monkeypatch):
+async def test_identical_lines_continue_through_purchase_order_validation(monkeypatch):
+    saved_matches = []
+    created_events = []
+
+    class FakePurchaseOrderService:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def save_purchase_order(self, **kwargs):
+            pass
+
+    class FakeMatchResultService:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def save_match_result(self, **kwargs):
+            saved_matches.append(kwargs)
+
+    class FakeOutboxService:
+        async def create(self, event):
+            created_events.append(event)
+
+    monkeypatch.setattr(jobs, "PurchaseOrderService", FakePurchaseOrderService)
+    monkeypatch.setattr(jobs, "MatchResultService", FakeMatchResultService)
+
+    xml_items = []
+    for item_id in (1, 2):
+        item = make_xml_item("PRODUTO", quantity=1, unit_price=10)
+        item.id = item_id
+        xml_items.append(item)
+
+    xml_model = SimpleNamespace(id=5, status=None, items=xml_items)
+    tracking = SimpleNamespace(
+        id=10,
+        status=None,
+        tracking_code="DOC001",
+    )
+    event = SimpleNamespace(
+        session=FakeSession(),
+        tracking_model=tracking,
+        x3_client=None,
+        outbox_service=FakeOutboxService(),
+    )
+
+    order_items = [
+        MatchExtra(
+            nome="PRODUTO",
+            quantidade=1,
+            valor_unitario=10,
+            unidade="UN",
+            linha=linha,
+            item_referencia=f"P{index}",
+            codigo_fornecedor="FOR001",
+        )
+        for index, linha in enumerate((1000, 2000), start=1)
+    ]
+    matcher = XMLMatcher(client=None, embedding_service=None)
+
+    async def match_itens(payload):
+        return order_items
+
+    monkeypatch.setattr(matcher, "match_itens", match_itens)
+
+    await jobs._validate_purchase_order(
+        event=event,
+        xml_import_model=xml_model,
+        order="PO001",
+        operacao_fiscal="133",
+        matcher=matcher,
+    )
+
+    assert tracking.status == FiscalDocumentStatus.ORDER_FOUND
+    assert len(saved_matches) == 2
+    assert len(created_events) == 1
+
+
+@pytest.mark.anyio
+async def test_incompatible_line_assignment_stops_before_side_effects(monkeypatch):
     saved_orders = []
     saved_matches = []
     created_events = []
@@ -1016,7 +1382,7 @@ async def test_ambiguous_line_assignment_stops_before_side_effects(monkeypatch):
     monkeypatch.setattr(
         jobs,
         "match_xml_items_to_order",
-        lambda *args: ({}, [{"motivo": "LINHAS_AMBIGUAS"}]),
+        lambda *args: ({}, [{"motivo": "ITEM_XML_SEM_LINHA"}]),
     )
 
     tracking = SimpleNamespace(

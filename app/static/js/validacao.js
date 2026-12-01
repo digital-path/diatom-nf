@@ -8,6 +8,8 @@ var currentAction = null;
 var currentXmlId = null;
 var pendingManualOrder = null;
 var manualLinkInFlight = false;
+var orderItemsCache = {};
+var orderDetailsState = {};
 var orderSelectionState = {
   page: 1,
   pageSize: 25,
@@ -63,7 +65,9 @@ function getXmlIdFromUrl() {
 }
 
 function formatCurrency(value) {
-  return value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+  var number = Number(value);
+  if (!Number.isFinite(number)) return '—';
+  return number.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 }
 
 function escapeHtml(value) {
@@ -93,8 +97,38 @@ function extractApiError(errorData, response) {
 function calculateTotal(items) {
   if (!items || !Array.isArray(items)) return 0;
   return items.reduce(function (acc, item) {
-    return acc + (item.quantidade * item.valorUnitario);
+    var quantity = Number(item.quantidade);
+    var unitPrice = Number(item.valorUnitario);
+    if (!Number.isFinite(quantity) || !Number.isFinite(unitPrice)) return acc;
+    return acc + (quantity * unitPrice);
   }, 0);
+}
+
+function toNumber(value) {
+  if (value === null || value === undefined || value === '') return null;
+  var number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
+function numbersEqual(a, b) {
+  var numberA = toNumber(a);
+  var numberB = toNumber(b);
+  return numberA !== null && numberB !== null &&
+    Math.abs(numberA - numberB) < 0.0001;
+}
+
+function normalizedUnit(value) {
+  if (!value) return null;
+  var aliases = {
+    UND: 'UN',
+    UNID: 'UN',
+    UNIDADE: 'UN',
+    PCS: 'PC',
+    KGS: 'KG',
+    LTR: 'L'
+  };
+  var unit = String(value).trim().toUpperCase();
+  return aliases[unit] || unit;
 }
 
 // ==========================================
@@ -914,17 +948,37 @@ function loadPurchaseOrders(cursor) {
 function renderPurchaseOrderRows(orders) {
   var body = document.getElementById('orderSelectionBody');
   body.innerHTML = orders.map(function (order, index) {
-    return '<tr>' +
+    return '<tr class="order-main-row" data-order-row="' + index + '">' +
       '<td><strong>' + escapeHtml(order.numero) + '</strong></td>' +
       '<td>' + escapeHtml(formatOrderDate(order.data_pedido)) + '</td>' +
       '<td>' + escapeHtml(order.codigo_fornecedor) + '</td>' +
       '<td>' + (order.valor_total == null
         ? 'N/A'
         : escapeHtml(formatCurrency(Number(order.valor_total)))) + '</td>' +
-      '<td><button type="button" class="order-select-btn" data-order-index="' +
-      index + '">Selecionar</button></td>' +
+      '<td><div class="order-actions">' +
+      '<button type="button" class="order-items-toggle-btn" data-order-index="' +
+      index + '" aria-expanded="false" aria-controls="order-items-' + index + '">' +
+      '<i class="fas fa-chevron-down"></i> Ver itens</button>' +
+      '<button type="button" class="order-select-btn" data-order-index="' +
+      index + '">Selecionar</button>' +
+      '</div></td>' +
+      '</tr>' +
+      '<tr class="order-details-row hidden" id="order-items-' + index +
+      '" data-order-details-index="' + index + '">' +
+      '<td colspan="5">' +
+      '<div class="order-details-content" aria-live="polite"></div>' +
+      '</td>' +
       '</tr>';
   }).join('');
+
+  body.querySelectorAll('.order-items-toggle-btn').forEach(function (button) {
+    button.addEventListener('click', function () {
+      var index = Number(button.getAttribute('data-order-index'));
+      var order = orderSelectionState.currentOrders[index];
+      if (!order) return;
+      toggleOrderItems(order, index, button);
+    });
+  });
 
   body.querySelectorAll('.order-select-btn').forEach(function (button) {
     button.addEventListener('click', function () {
@@ -937,6 +991,269 @@ function renderPurchaseOrderRows(orders) {
       showModal('search_manual');
     });
   });
+}
+
+function orderItemsCacheKey(orderNumber) {
+  return String(currentXmlId) + ':' + String(orderNumber);
+}
+
+function orderDetailsContainer(index) {
+  var row = document.querySelector(
+    '[data-order-details-index="' + index + '"] .order-details-content'
+  );
+  return row || null;
+}
+
+function toggleOrderItems(order, index, button) {
+  var detailsRow = document.querySelector(
+    '[data-order-details-index="' + index + '"]'
+  );
+  if (!detailsRow) return;
+
+  var willOpen = detailsRow.classList.contains('hidden');
+  detailsRow.classList.toggle('hidden', !willOpen);
+  button.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+  button.innerHTML = willOpen
+    ? '<i class="fas fa-chevron-up"></i> Recolher itens'
+    : '<i class="fas fa-chevron-down"></i> Ver itens';
+
+  if (!willOpen) return;
+
+  var cacheKey = orderItemsCacheKey(order.numero);
+  if (orderItemsCache[cacheKey]) {
+    renderOrderItemsComparison(
+      index,
+      orderItemsCache[cacheKey],
+      currentValidationData?.xml?.itens || []
+    );
+    return;
+  }
+
+  loadOrderItems(order, index);
+}
+
+function loadOrderItems(order, index) {
+  var cacheKey = orderItemsCacheKey(order.numero);
+  var state = orderDetailsState[cacheKey] || {};
+  if (state.loading) return;
+
+  var container = orderDetailsContainer(index);
+  if (!container) return;
+
+  orderDetailsState[cacheKey] = { loading: true, error: null };
+  container.innerHTML =
+    '<div class="order-items-loading">' +
+    '<div class="loading-spinner"></div>' +
+    '<span>Consultando itens do pedido ' + escapeHtml(order.numero) +
+    ' no X3...</span>' +
+    '</div>';
+
+  fetch(
+    '/api/v1/xml/validacao/' + encodeURIComponent(currentXmlId) +
+    '/purchase-orders/' + encodeURIComponent(order.numero) + '/items',
+    {
+      method: 'GET',
+      headers: { 'Accept': 'application/json' },
+      credentials: 'same-origin'
+    }
+  )
+    .then(function (response) {
+      if (!response.ok) {
+        return response.json().catch(function () { return null; })
+          .then(function (errorData) {
+            throw new Error(extractApiError(errorData, response));
+          });
+      }
+      return response.json();
+    })
+    .then(function (data) {
+      orderItemsCache[cacheKey] = data;
+      orderDetailsState[cacheKey] = { loading: false, error: null };
+      var currentOrder = orderSelectionState.currentOrders[index];
+      if (!currentOrder || currentOrder.numero !== order.numero) return;
+      renderOrderItemsComparison(
+        index,
+        data,
+        currentValidationData?.xml?.itens || []
+      );
+    })
+    .catch(function (error) {
+      orderDetailsState[cacheKey] = {
+        loading: false,
+        error: error.message || 'Não foi possível consultar os itens do pedido.'
+      };
+      var currentOrder = orderSelectionState.currentOrders[index];
+      if (!currentOrder || currentOrder.numero !== order.numero) return;
+      var currentContainer = orderDetailsContainer(index);
+      if (!currentContainer) return;
+      currentContainer.innerHTML =
+        '<div class="order-items-error">' +
+        '<i class="fas fa-exclamation-triangle"></i>' +
+        '<div><strong>Não foi possível carregar os itens.</strong>' +
+        '<p>' + escapeHtml(orderDetailsState[cacheKey].error) + '</p>' +
+        '<button type="button" class="order-items-retry-btn">' +
+        '<i class="fas fa-redo"></i> Tentar novamente</button></div>' +
+        '</div>';
+      var retryButton = currentContainer.querySelector('.order-items-retry-btn');
+      if (retryButton) {
+        retryButton.addEventListener('click', function () {
+          loadOrderItems(order, index);
+        });
+      }
+    });
+}
+
+function orderItemLineTotal(item, isX3) {
+  var explicitTotal = toNumber(item.valor_total);
+  if (explicitTotal !== null) {
+    return { value: explicitTotal, calculated: Boolean(item.valor_total_calculado) };
+  }
+  var xmlTotal = toNumber(item.valorTotal);
+  if (xmlTotal !== null) return { value: xmlTotal, calculated: false };
+  var quantity = toNumber(item.quantidade);
+  var unitPrice = toNumber(item.valorUnitario ?? item.valor_unitario);
+  if (quantity === null || unitPrice === null) {
+    return { value: null, calculated: false };
+  }
+  return { value: quantity * unitPrice, calculated: Boolean(isX3) };
+}
+
+function objectiveMatchExists(item, oppositeItems, source) {
+  var quantity = toNumber(item.quantidade);
+  var unitPrice = toNumber(source === 'xml' ? item.valorUnitario : item.valor_unitario);
+  var unit = normalizedUnit(item.unidade);
+  var total = orderItemLineTotal(item, source === 'x3').value;
+
+  return (oppositeItems || []).some(function (other) {
+    var otherQuantity = toNumber(other.quantidade);
+    var otherUnitPrice = toNumber(
+      source === 'xml' ? other.valor_unitario : other.valorUnitario
+    );
+    var otherUnit = normalizedUnit(other.unidade);
+    var otherTotal = orderItemLineTotal(other, source === 'xml').value;
+    var unitCompatible = !unit || !otherUnit || unit === otherUnit;
+    return numbersEqual(quantity, otherQuantity) &&
+      numbersEqual(unitPrice, otherUnitPrice) &&
+      numbersEqual(total, otherTotal) &&
+      unitCompatible;
+  });
+}
+
+function hasNumericPeer(value, oppositeItems, field, normalizer) {
+  var current = normalizer ? normalizer(value) : toNumber(value);
+  if (current === null) return null;
+  var candidates = (oppositeItems || []).map(function (other) {
+    return field === 'unit'
+      ? normalizer(other.unidade)
+      : toNumber(field === 'price'
+        ? (other.valorUnitario ?? other.valor_unitario)
+        : field === 'total'
+          ? orderItemLineTotal(other, other.valor_unitario !== undefined).value
+          : other.quantidade);
+  }).filter(function (candidate) {
+    return candidate !== null;
+  });
+  if (!candidates.length) return null;
+  return candidates.some(function (candidate) {
+    return field === 'unit' ? candidate === current : numbersEqual(current, candidate);
+  });
+}
+
+function numericPeerClass(peerStatus) {
+  if (peerStatus === null) return 'numeric-unknown';
+  return peerStatus ? 'numeric-match' : 'numeric-diff';
+}
+
+function orderItemsTable(items, source, oppositeItems) {
+  if (!items || !items.length) {
+    return '<div class="order-items-empty">Nenhum item disponível.</div>';
+  }
+
+  var rows = items.map(function (item) {
+    var code = source === 'xml' ? item.codigo : item.codigo;
+    var description = item.descricao || '—';
+    var quantity = item.quantidade;
+    var unit = item.unidade || '—';
+    var unitPrice = source === 'xml' ? item.valorUnitario : item.valor_unitario;
+    var lineTotal = orderItemLineTotal(item, source === 'x3');
+    var exactObjective = objectiveMatchExists(item, oppositeItems, source);
+
+    var quantityClass = numericPeerClass(
+      hasNumericPeer(quantity, oppositeItems, 'quantity')
+    );
+    var unitClass = numericPeerClass(
+      hasNumericPeer(item.unidade, oppositeItems, 'unit', normalizedUnit)
+    );
+    var priceClass = numericPeerClass(
+      hasNumericPeer(unitPrice, oppositeItems, 'price')
+    );
+    var totalClass = numericPeerClass(
+      hasNumericPeer(lineTotal.value, oppositeItems, 'total')
+    );
+
+    var metadata = [
+      code ? 'Código: ' + escapeHtml(code) : null,
+      item.cfop ? 'CFOP: ' + escapeHtml(item.cfop) : (
+        item.codigo_fiscal ? 'CFOP: ' + escapeHtml(item.codigo_fiscal) : null
+      ),
+      source === 'x3' && item.linha != null
+        ? 'Linha: ' + escapeHtml(item.linha)
+        : null
+    ].filter(Boolean).join(' · ');
+
+    return '<tr>' +
+      '<td><div class="order-item-description">' +
+      escapeHtml(description) +
+      (metadata ? '<span class="order-item-meta">' + metadata + '</span>' : '') +
+      (exactObjective
+        ? '<span class="numeric-match-badge"><i class="fas fa-check"></i> ' +
+          'Dados numéricos iguais</span>'
+        : '') +
+      '</div></td>' +
+      '<td class="' + quantityClass + '">' + escapeHtml(quantity ?? '—') + '</td>' +
+      '<td class="' + unitClass + '">' + escapeHtml(unit) + '</td>' +
+      '<td class="' + priceClass + '">' +
+      (unitPrice == null ? '—' : escapeHtml(formatCurrency(unitPrice))) +
+      '</td>' +
+      '<td class="' + totalClass + '">' +
+      (lineTotal.value == null ? '—' : escapeHtml(formatCurrency(lineTotal.value))) +
+      (lineTotal.calculated
+        ? '<span class="calculated-total-label">calculado</span>'
+        : '') +
+      '</td>' +
+      '</tr>';
+  }).join('');
+
+  return '<div class="order-items-table-container">' +
+    '<table class="order-items-table"><thead><tr>' +
+    '<th>Produto</th><th>Qtd.</th><th>Un.</th>' +
+    '<th>Valor unitário</th><th>Total</th>' +
+    '</tr></thead><tbody>' + rows + '</tbody></table></div>';
+}
+
+function renderOrderItemsComparison(index, orderData, xmlItems) {
+  var container = orderDetailsContainer(index);
+  if (!container) return;
+
+  var x3Items = orderData?.items || [];
+  container.innerHTML =
+    '<div class="order-items-panel-header">' +
+    '<div><strong>Comparação dos produtos</strong>' +
+    '<p>Os indicadores numéricos não alteram a associação do pedido.</p></div>' +
+    '<span class="order-items-count">Pedido ' +
+    escapeHtml(orderData?.numero_pedido || '') + ' · ' +
+    x3Items.length + ' item(ns)</span>' +
+    '</div>' +
+    '<div class="order-items-grid">' +
+    '<section class="order-items-column xml-items-column">' +
+    '<h4><i class="fas fa-file-code"></i> Itens da nota fiscal (XML)</h4>' +
+    orderItemsTable(xmlItems, 'xml', x3Items) +
+    '</section>' +
+    '<section class="order-items-column x3-items-column">' +
+    '<h4><i class="fas fa-database"></i> Itens do pedido (X3)</h4>' +
+    orderItemsTable(x3Items, 'x3', xmlItems) +
+    '</section>' +
+    '</div>';
 }
 
 function showPreviousOrderPage() {

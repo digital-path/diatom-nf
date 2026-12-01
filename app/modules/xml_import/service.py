@@ -832,6 +832,11 @@ class XMLMatcher:
                 matched
             )
 
+        blocking_issues = [
+            issue
+            for issue in result["issues"]
+            if issue.get("motivo") != "LINHAS_AMBIGUAS"
+        ]
         return {
             "score_itens": sum(
                 (item["score_objetivo"] for item in assignments), Decimal(0)
@@ -845,7 +850,7 @@ class XMLMatcher:
             "score_linhas": Decimal(matched)
             / Decimal(max(len(itens_nf), len(itens_pedido))),
             "linhas_ambiguas": result["ambiguous"],
-            "linhas_incompativeis": bool(result["issues"]),
+            "linhas_incompativeis": bool(blocking_issues),
             "tem_descricao_generica": any(
                 item.get("generico", False) for item in [*itens_nf, *itens_pedido]
             ),
@@ -856,7 +861,12 @@ class XMLMatcher:
         if isinstance(itens_pedido, dict):
             itens_pedido = [itens_pedido]
         result = self._assign_normalized_items(itens_nf, itens_pedido)
-        return not result["issues"] and len(result["assignments"]) == len(itens_nf)
+        blocking_issues = [
+            issue
+            for issue in result["issues"]
+            if issue.get("motivo") != "LINHAS_AMBIGUAS"
+        ]
+        return not blocking_issues and len(result["assignments"]) == len(itens_nf)
 
     def _score_data(self, nf, pedido) -> Decimal:
         try:
