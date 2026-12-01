@@ -10,7 +10,11 @@ class MatchExtra(BaseModel):
     quantidade: Decimal | None = None
     valor_unitario: Decimal | None = None
     unidade: str | None = None
+    # Campos abaixo são somente auxiliares. O matcher deriva o total de linha
+    # exclusivamente de quantidade x preço quando não houver valor comparável.
     valor_total: Decimal | None = None
+    valor_total_comparacao: Decimal | None = None
+    valor_total_visualizacao: Decimal | None = None
     codigo_fiscal: str | None = None  # XQCFOP
     variacao_codigo_fiscal: str | None = None  # XQVARCFOP
     origem_icms: str | None = None  # XQORIGEMICMS

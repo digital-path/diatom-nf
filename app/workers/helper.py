@@ -110,7 +110,7 @@ def find_best_xml_item(
     result: MatchExtra, items: list[XMLImportItems], matcher: XMLMatcher
 ):
     assignment = matcher.assign_items(items, [result])
-    if not assignment["assignments"]:
+    if assignment["ambiguous"] or not assignment["assignments"]:
         return None
 
     matches = assignment["assignments"]
@@ -130,9 +130,4 @@ def match_xml_items_to_order(
         match["order_index"]: items[match["xml_index"]]
         for match in assignment["assignments"]
     }
-    blocking_issues = [
-        issue
-        for issue in assignment["issues"]
-        if issue.get("motivo") != "LINHAS_AMBIGUAS"
-    ]
-    return assignments, blocking_issues
+    return assignments, assignment["issues"]

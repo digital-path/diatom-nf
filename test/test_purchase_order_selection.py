@@ -255,6 +255,84 @@ async def test_completely_different_names_with_exact_financial_data_match(
     assert result["scores"]["descricao_diagnostico"] < Decimal("0.5")
 
 
+@pytest.mark.parametrize("total_field", ["NETTOT", "LINAMT", "AMT", "TOTLIN"])
+def test_unconfirmed_x3_total_fields_do_not_reach_matcher(total_field):
+    parsed = parser_x3_to_product(
+        {
+            "$resources": [
+                {
+                    "POPLIN": "1000",
+                    "ITMREF": "P1",
+                    "PLMITMREF": "PECAS PARA VEICULO",
+                    "QTYUOM": "10",
+                    "GROPRI": "25",
+                    total_field: "9999",
+                    "STU": "UN",
+                    "BPSNUM": "FOR001",
+                }
+            ]
+        }
+    )
+
+    item = parsed[0]
+    assert item.quantidade == Decimal("10")
+    assert item.valor_unitario == Decimal("25")
+    assert item.valor_total is None
+    assert item.valor_total_comparacao is None
+    assert item.valor_total_visualizacao is None
+
+
+@pytest.mark.anyio
+async def test_visualization_total_does_not_change_score_or_decision(monkeypatch):
+    matcher = XMLMatcher(client=None, embedding_service=None)
+    xml = make_xml(
+        description="TUBO PVC ESGOTO 150MM",
+        quantity=10,
+        unit_price=25,
+        value_total=250,
+    )
+    base_item = MatchExtra(
+        nome="PECAS PARA VEICULO DE CARGA",
+        quantidade=Decimal("10"),
+        valor_unitario=Decimal("25"),
+        unidade="UN",
+    )
+    visual_item = base_item.model_copy(
+        update={
+            "valor_total": Decimal("999"),
+            "valor_total_visualizacao": Decimal("999"),
+        }
+    )
+
+    async def normalize_base(order):
+        return {
+            "fornecedor": order.codigo_fornecedor,
+            "valor": Decimal(str(order.valor)),
+            "data": order.data_recebimento,
+            "itens": [matcher._normalizar_item_pedido(base_item)],
+            "raw": order,
+        }
+
+    async def normalize_visual(order):
+        return {
+            "fornecedor": order.codigo_fornecedor,
+            "valor": Decimal(str(order.valor)),
+            "data": order.data_recebimento,
+            "itens": [matcher._normalizar_item_pedido(visual_item)],
+            "raw": order,
+        }
+
+    monkeypatch.setattr(matcher, "_normalizar_pedido", normalize_base)
+    base_result = await matcher.match(xml, [make_order(valor=250)])
+
+    monkeypatch.setattr(matcher, "_normalizar_pedido", normalize_visual)
+    visual_result = await matcher.match(xml, [make_order(valor=250)])
+
+    assert base_result["tipo"] == visual_result["tipo"] == TipoPedido.UNICO
+    assert base_result["confianca"] == visual_result["confianca"]
+    assert base_result["pedido"].pedido == visual_result["pedido"].pedido
+
+
 @pytest.mark.anyio
 async def test_similar_names_with_exact_financial_data_match(monkeypatch):
     matcher = XMLMatcher(client=None, embedding_service=None)
@@ -324,7 +402,7 @@ async def test_multiple_different_names_match_by_global_item_evidence(
 
 
 @pytest.mark.anyio
-async def test_duplicate_objective_lines_remain_automatic(monkeypatch):
+async def test_duplicate_objective_lines_require_manual_selection(monkeypatch):
     matcher = XMLMatcher(client=None, embedding_service=None)
     xml = SimpleNamespace(
         codigo_fornecedor="FOR001",
@@ -351,8 +429,9 @@ async def test_duplicate_objective_lines_remain_automatic(monkeypatch):
 
     result = await matcher.match(xml, [make_order(valor=20)])
 
-    assert result["tipo"].value == "unico"
-    assert result["pedido"].pedido == "PO001"
+    assert result["tipo"].value == "duvida"
+    assert result["motivo"] == "LINHAS_AMBIGUAS"
+    assert "pedido" not in result
 
 
 @pytest.mark.anyio
@@ -434,7 +513,7 @@ async def test_global_assignment_uses_objective_values_not_input_order():
     assert assignments[1] is xml_ten
 
 
-def test_identical_order_lines_do_not_block_xml_association():
+def test_identical_order_lines_block_ambiguous_xml_association():
     matcher = XMLMatcher(client=None, embedding_service=None)
     item = make_xml_item("PRODUTO", quantity=1, unit_price=10)
     results = [
@@ -460,9 +539,8 @@ def test_identical_order_lines_do_not_block_xml_association():
     assignments, issues = match_xml_items_to_order(results, [item], matcher)
 
     assert assignment["ambiguous"] is True
-    assert issues == []
-    assert len(assignments) == 1
-    assert list(assignments.values()) == [item]
+    assert assignments
+    assert {issue["motivo"] for issue in issues} == {"LINHAS_AMBIGUAS"}
 
 
 def test_issue_date_is_preferred_over_record_creation_date():
@@ -943,7 +1021,7 @@ async def test_order_items_endpoint_rejects_invalid_order_number(monkeypatch):
     assert exc.value.status_code == 422
 
 
-def test_x3_item_parser_preserves_explicit_line_total():
+def test_x3_item_parser_does_not_use_unconfirmed_total_fields_for_matching():
     items = parser_x3_to_product(
         {
             "$resources": [
@@ -961,8 +1039,26 @@ def test_x3_item_parser_preserves_explicit_line_total():
         }
     )
 
-    assert items[0].valor_total == Decimal("10")
+    assert items[0].valor_total is None
+    assert items[0].valor_total_visualizacao is None
+    assert items[0].valor_total_comparacao is None
     assert items[0].quantidade == Decimal("2.5")
+
+
+def test_purchase_order_view_uses_only_validated_visualization_total():
+    api = __import__("app.modules.xml_import.api", fromlist=["*"])
+    item = MatchExtra(
+        nome="PRODUTO",
+        quantidade=Decimal("10"),
+        valor_unitario=Decimal("25"),
+        valor_total=Decimal("999"),
+        valor_total_visualizacao=Decimal("250"),
+    )
+
+    mapped = api._map_purchase_order_item(item)
+
+    assert mapped.valor_total == Decimal("250")
+    assert mapped.valor_total_calculado is False
 
 
 @pytest.mark.anyio
@@ -1263,7 +1359,7 @@ async def test_confirmed_order_continues_existing_item_validation(monkeypatch):
 
 
 @pytest.mark.anyio
-async def test_identical_lines_continue_through_purchase_order_validation(monkeypatch):
+async def test_identical_lines_stop_at_purchase_order_validation(monkeypatch):
     saved_matches = []
     created_events = []
 
@@ -1334,13 +1430,13 @@ async def test_identical_lines_continue_through_purchase_order_validation(monkey
         matcher=matcher,
     )
 
-    assert tracking.status == FiscalDocumentStatus.ORDER_FOUND
-    assert len(saved_matches) == 2
-    assert len(created_events) == 1
+    assert tracking.status == FiscalDocumentStatus.ORDER_SELECTION_PENDING
+    assert saved_matches == []
+    assert created_events == []
 
 
 @pytest.mark.anyio
-async def test_incompatible_line_assignment_stops_before_side_effects(monkeypatch):
+async def test_ambiguous_line_assignment_stops_before_side_effects(monkeypatch):
     saved_orders = []
     saved_matches = []
     created_events = []
@@ -1382,7 +1478,7 @@ async def test_incompatible_line_assignment_stops_before_side_effects(monkeypatc
     monkeypatch.setattr(
         jobs,
         "match_xml_items_to_order",
-        lambda *args: ({}, [{"motivo": "ITEM_XML_SEM_LINHA"}]),
+        lambda *args: ({}, [{"motivo": "LINHAS_AMBIGUAS"}]),
     )
 
     tracking = SimpleNamespace(

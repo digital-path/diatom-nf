@@ -161,7 +161,15 @@ class MatchResultRepository(BaseRepository[ItemMatchResult]):
         data.linha = parser_linha_value(data.linha)
         obj = ItemMatchResult(
             item_id=item_id,
-            **data.model_dump(exclude={"codigo_fornecedor", "unidade", "valor_total"}),
+            **data.model_dump(
+                exclude={
+                    "codigo_fornecedor",
+                    "unidade",
+                    "valor_total",
+                    "valor_total_comparacao",
+                    "valor_total_visualizacao",
+                }
+            ),
         )
         self.session.add(obj)
         return obj
@@ -201,7 +209,13 @@ class MatchResultRepository(BaseRepository[ItemMatchResult]):
             raise ValueError("Item não encontrado")
 
         for key, value in item.model_dump(
-            exclude={"codigo_fornecedor", "unidade", "valor_total"}
+            exclude={
+                "codigo_fornecedor",
+                "unidade",
+                "valor_total",
+                "valor_total_comparacao",
+                "valor_total_visualizacao",
+            }
         ).items():
             setattr(model, key, value)
         model.linha = linha

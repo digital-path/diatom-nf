@@ -50,7 +50,7 @@ SAFE_PURCHASE_ORDER_PATTERN = re.compile(
 
 
 def _map_purchase_order_item(item) -> PurchaseOrderItemSchema:
-    valor_total = item.valor_total
+    valor_total = item.valor_total_visualizacao
     valor_total_calculado = False
     if (
         valor_total is None
