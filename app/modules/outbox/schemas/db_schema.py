@@ -17,6 +17,8 @@ class OutBoxPayload(BaseModel):
     supplier_id: int | None = None
     file_path: str | None = None
     ref: str | None = None
+    purchase_order: str | None = None
+    operacao_fiscal: str | None = None
 
 
 class OutboxEventCreate(BaseModel):

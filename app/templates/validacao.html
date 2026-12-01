@@ -132,6 +132,73 @@
       </div>
     </section>
 
+    <!-- Seleção Manual de Pedido -->
+    <section class="order-selection-section content-section" id="orderSelectionSection">
+      <div class="card">
+        <div class="card-header">
+          <i class="fas fa-list-check"></i>
+          <h2>Selecionar Pedido do Fornecedor</h2>
+        </div>
+        <div class="card-body">
+          <p class="order-selection-intro">
+            Não foi possível identificar um único pedido com segurança.
+            Escolha o pedido correto antes de continuar a validação.
+          </p>
+
+          <div class="order-selection-loading hidden" id="orderSelectionLoading">
+            <div class="loading-spinner"></div>
+            <span>Carregando pedidos do fornecedor...</span>
+          </div>
+
+          <div class="order-selection-message hidden" id="orderSelectionError">
+            <i class="fas fa-exclamation-triangle"></i>
+            <div>
+              <strong>Não foi possível carregar os pedidos.</strong>
+              <p id="orderSelectionErrorMessage"></p>
+              <button class="retry-btn" id="orderSelectionRetry">
+                <i class="fas fa-redo"></i> Tentar Novamente
+              </button>
+            </div>
+          </div>
+
+          <div class="order-selection-message hidden" id="orderSelectionEmpty">
+            <i class="fas fa-inbox"></i>
+            <div>
+              <strong>Nenhum pedido disponível</strong>
+              <p>Não há pedidos retornados para o fornecedor desta nota.</p>
+            </div>
+          </div>
+
+          <div class="hidden" id="orderSelectionList">
+            <div class="table-container">
+              <table class="comparison-table">
+                <thead>
+                  <tr>
+                    <th>Pedido</th>
+                    <th>Data</th>
+                    <th>Fornecedor</th>
+                    <th>Valor Total</th>
+                    <th>Ação</th>
+                  </tr>
+                </thead>
+                <tbody id="orderSelectionBody"></tbody>
+              </table>
+            </div>
+
+            <div class="order-selection-pagination">
+              <button class="pagination-btn" id="orderSelectionPrev" disabled>
+                <i class="fas fa-chevron-left"></i> Anterior
+              </button>
+              <span id="orderSelectionPage">Página 1</span>
+              <button class="pagination-btn" id="orderSelectionNext" disabled>
+                Próxima <i class="fas fa-chevron-right"></i>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <!-- Ação do Sistema -->
     <section class="action-section content-section" id="actionSection">
       <!-- Preenchido via JavaScript -->

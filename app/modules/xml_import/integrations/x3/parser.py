@@ -3,8 +3,7 @@ from __future__ import annotations
 from xml.etree import ElementTree as ET
 
 from typing import TYPE_CHECKING
-
-
+from urllib.parse import parse_qs, urlparse
 
 from pydantic import BaseModel
 
@@ -13,13 +12,12 @@ if TYPE_CHECKING:
     from app.workers.schemas.match import MatchExtra
 
 
-
 class Pedidos(BaseModel):
     codigo_fornecedor: str
     pedido: str
     valor: float
     data_recebimento: str
-    operacao_fiscal: str
+    operacao_fiscal: str | None = None
 
 
 def parser_x3_to_bpsnum(
@@ -42,10 +40,29 @@ def parser_x3_to_bpsnum(
     return sorted(result, key=lambda k: k.pedido, reverse=True)
 
 
+def parser_next_cursor(payload: dict) -> str | None:
+    links = payload.get("$links") or {}
+    next_link = links.get("$next") or {}
+    next_url = next_link.get("$url")
+    if not next_url:
+        return None
+
+    return parse_qs(urlparse(next_url).query).get("key", [None])[0]
+
+
+def parser_total_results(payload: dict) -> int | None:
+    total = payload.get("$totalResults")
+    try:
+        return int(total) if total is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
 def parser_x3_to_product(
     payload: dict[str, list[dict[str, str]]],
 ) -> list["MatchExtra"] | None:
     from app.workers.schemas.match import MatchExtra
+
     data: list[dict[str, str]] | None = payload.get("$resources")
 
     if not data:

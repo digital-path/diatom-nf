@@ -1,7 +1,7 @@
 from collections import Counter
 from typing import List
 
-from app.core.enums.fiscal_status import STATUS_LABELS_PT
+from app.core.enums.fiscal_status import FiscalDocumentStatus, STATUS_LABELS_PT
 from app.core.enums.xml_import_status import ERPStatus
 from app.modules.tracking.schemas.domain import (
     ERPItemSchema,
@@ -122,19 +122,20 @@ def map_erp(tracking) -> ERPSchema:
     xml_import = tracking.xml_import
     purchase_order = tracking.purchase_order
     billing = tracking.billing
-    
 
     has_order = bool(getattr(purchase_order, "order", None))
 
     has_reception = bool(getattr(tracking, "reception", None))
-    
+
     has_billing = bool(getattr(tracking, "billing", None))
 
     return ERPSchema(
         numero=purchase_order.order if has_order else None,
-        numero_fatura=billing.numero_faturamento if has_billing and tracking.billing else None,
+        numero_fatura=billing.numero_faturamento
+        if has_billing and tracking.billing
+        else None,
         recepcao=_format_date(xml_import.created_at),
-        status=STATUS_LABELS_PT[tracking.status],
+        status=STATUS_LABELS_PT.get(tracking.status, str(tracking.status)),
         cliente=xml_import.razao_social_emissor,
         vendedor="Joao Silva",
         itens=map_erp_items(xml_import) if has_order else [],
@@ -150,6 +151,18 @@ def map_validacao_response(tracking) -> ValidacaoResponseSchema:
 
     xml = map_xml(tracking)
     erp = map_erp(tracking)
+
+    if tracking.status == FiscalDocumentStatus.ORDER_SELECTION_PENDING:
+        return ValidacaoResponseSchema(
+            xml=xml,
+            erp=erp,
+            found=False,
+            validationResult=ValidationResultSchema(
+                type="order_selection_required",
+                count=0,
+                severity="warning",
+            ),
+        )
 
     # 🚨 1. pedido não encontrado
     if not has_order:

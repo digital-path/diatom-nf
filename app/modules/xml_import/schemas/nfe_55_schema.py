@@ -153,8 +153,8 @@ class NFeSchema(BaseExtractedSchema):
 
 class ActionRequest(BaseModel):
     action: TipoAcao
+    xml_id: Annotated[int | None, Field(alias="xmlId")] = None
     numero_nota_fiscal: Annotated[str | None, Field(alias="numeroNotaFiscal")] = None
     numero_pedido: Annotated[str | None, Field(alias="numeroPedido")] = None
-    numero_nota_fiscal: Annotated[str | None, Field(alias="numeroNotaFiscal")]
     tipo_acao: Annotated[str | None, Field(alias="tipoAcao")] = None
     observacao: Annotated[str | None, Field(alias="observacao")] = None

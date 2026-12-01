@@ -53,6 +53,11 @@ O fluxo principal começa no upload do XML:
 11. Os jobs executam as demais integrações com o X3 e atualizam o status do processamento.
 12. A tela principal e a tela de validação consultam a API para mostrar o andamento.
 
+Quando o matcher não identifica um único pedido com confiança suficiente, o
+processamento é interrompido em `ORDER_SELECTION_PENDING`. A tela de validação
+lista os pedidos do fornecedor com paginação por cursor e exige confirmação
+explícita antes de enfileirar a validação do pedido escolhido.
+
 Fluxo simplificado:
 
 ```text
@@ -142,11 +147,14 @@ URLs do X3 têm valores padrão em `app/core/config.py`, mas podem ser ajustadas
 
 ## Rodando com Docker Compose
 
-Suba a API, Postgres, Redis, poller e um worker:
+Suba as migrações, API, Postgres, Redis, poller e um worker:
 
 ```bash
 docker compose up -d --build
 ```
+
+O serviço `migrate` executa `alembic upgrade head` uma única vez e encerra. A
+API, o worker e o poller só iniciam depois que ele termina com sucesso.
 
 Acesse:
 
@@ -157,7 +165,7 @@ Acesse:
 Para acompanhar logs:
 
 ```bash
-docker compose logs -f nginx api rq-worker poller
+docker compose logs -f migrate api rq-worker poller
 ```
 
 Para parar os containers:
@@ -240,15 +248,20 @@ uv run task format
 
 ## Banco de dados
 
-Na inicialização da API, `app/db/init_db.py` chama `Base.metadata.create_all`, criando as tabelas mapeadas pelo SQLAlchemy quando necessário.
+O schema é versionado exclusivamente pelo Alembic. No Docker Compose, o serviço
+one-shot `migrate` aplica as revisões antes de iniciar os serviços de aplicação:
 
-O projeto também possui Alembic para versionamento de banco:
+```bash
+docker compose up migrate
+```
+
+O `alembic/env.py` lê `DATABASE_URI` e converte `postgresql+asyncpg` para o driver
+síncrono `postgresql+psycopg2` usado pelo Alembic. Fora do Compose, a mesma
+variável pode ser usada diretamente:
 
 ```bash
 uv run alembic upgrade head
 ```
-
-Antes de usar Alembic fora do Compose, confira a URL em `alembic.ini`, porque ela pode ser diferente da `DATABASE_URI` usada pela aplicação.
 
 ## Endpoints principais
 
@@ -263,7 +276,20 @@ API:
 - `GET /api/v1/xml/list`: lista XMLs/tracking.
 - `POST /api/v1/xml/import`: importa um XML.
 - `GET /api/v1/xml/validacao/{xml_id}`: retorna dados para validação XML x ERP.
+- `GET /api/v1/xml/validacao/{xml_id}/purchase-orders`: lista pedidos para seleção manual, com `page_size` de 1 a 50.
 - `POST /api/v1/xml/action`: executa ações manuais de validação.
+
+O limite padrão de confiança automática é 90%, com margem mínima de 10% sobre o
+segundo candidato. Esses valores podem ser configurados por
+`XML_MATCH_CONFIDENCE_THRESHOLD` e `XML_MATCH_MIN_MARGIN`. O tamanho padrão e o
+limite máximo da listagem são configuráveis por `PURCHASE_ORDER_PAGE_SIZE` e
+`PURCHASE_ORDER_MAX_PAGE_SIZE`.
+
+A representação `YVSPYT2` usada pelo projeto não expõe hoje um campo de
+situação que permita afirmar, sem suposição, que o pedido está aberto. A
+listagem por isso representa os pedidos disponíveis retornados por essa
+representação para o fornecedor; um filtro de abertura exige que a equipe do X3
+confirme o campo e seus valores reais.
 
 Exemplo de upload via `curl`:
 

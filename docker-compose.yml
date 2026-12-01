@@ -11,9 +11,21 @@ services:
   #       condition: service_healthy
   #   restart: unless-stopped
 
-  api:
+  migrate:
     build:
       context: .
+    image: diatom-nf:latest
+    command: ["uv", "run", "alembic", "upgrade", "head"]
+    env_file:
+      - .env
+    environment:
+      DATABASE_URI: postgresql+asyncpg://postgres:postgres@postgres:5432/app
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  api:
     image: diatom-nf:latest
     container_name: diatom-nf-api
     command:
@@ -36,6 +48,8 @@ services:
     ports:
       - "8000:8000"
     depends_on:
+      migrate:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       redis:
@@ -63,6 +77,8 @@ services:
       REDIS_DSN: redis://redis:6379/0
     command: ["python", "-m", "app.workers.worker"]
     depends_on:
+      migrate:
+        condition: service_completed_successfully
       api:
         condition: service_started
       postgres:
@@ -81,6 +97,8 @@ services:
       REDIS_DSN: redis://redis:6379/0
     command: ["python", "-m", "app.workers.poller"]
     depends_on:
+      migrate:
+        condition: service_completed_successfully
       api:
         condition: service_started
       postgres:

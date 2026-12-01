@@ -1,8 +1,12 @@
 import json
+import re
 
-from fastapi import APIRouter, Depends, File, Form, UploadFile
+import httpx
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
+from app.core.enums.fiscal_status import FiscalDocumentStatus
 from app.core.enums.xml_import_status import TipoAcao
 from app.core.integrations.x3 import X3HttpClient
 from app.core.logging import logger
@@ -17,23 +21,49 @@ from app.modules.xml_import.exceptions.exceptions import (
     XmlAlreadyExistsException,
     XMLInvalidException,
 )
-from app.modules.xml_import.integrations.x3.http.query import get_order_by_order_number
+from app.modules.xml_import.integrations.x3.http.query import (
+    InvalidOrderCursorError,
+    get_order_by_order_number,
+    get_order_summary_for_supplier,
+    get_purchase_orders_page,
+)
 from app.modules.xml_import.rules import map_validacao_response
 from app.modules.xml_import.schemas.nfe_55_schema import ActionRequest, NFeSchema
-from app.modules.xml_import.schemas.response_schema import ResponseSchema
+from app.modules.xml_import.schemas.response_schema import (
+    PurchaseOrderOptionSchema,
+    PurchaseOrdersPageSchema,
+    ResponseSchema,
+)
 from app.modules.xml_import.service import XMLImportService
 from app.shared.deps.db import get_session
 from app.shared.deps.http_client import get_x3_client
 from app.workers.event_types import OutboxEventType
 
 router = APIRouter(prefix="/api/v1/xml", tags=["XML API"])
+PURCHASE_ORDER_PATTERN = re.compile(r"^[A-Za-z0-9._/-]{1,50}$")
 
 
 def method_payment_to_bool(value: str) -> bool:
     return value.lower() == "true"
 
 
-
+async def _get_tracking(
+    *,
+    tracking_service: TrackingService,
+    xml_id: int | None,
+    tracking_code: str | None = None,
+    for_update: bool = False,
+):
+    tracking = (
+        await tracking_service.get_by_id(xml_id, for_update=for_update)
+        if xml_id is not None
+        else await tracking_service.get_by_tracking_code(
+            code=tracking_code or "", for_update=for_update
+        )
+    )
+    if not tracking or not tracking.xml_import:
+        raise HTTPException(status_code=404, detail="Nota fiscal não encontrada")
+    return tracking
 
 
 @router.get("/list", response_model=RecebidosRespostListSchema)
@@ -70,7 +100,9 @@ async def import_xml(
             schema.tracking_id = tracking_model.id
             xml_model = await xml_import_service.create_xml_import(schema)
             try:
-                await xml_import_service.create_xml_import_items(schema.itens, xml_model.id)
+                await xml_import_service.create_xml_import_items(
+                    schema.itens, xml_model.id
+                )
             except Exception as e:
                 logger.error(e)
                 raise XMLInvalidException(str(e))
@@ -129,6 +161,78 @@ async def validacao(
     return map_validacao_response(tracking)
 
 
+@router.get(
+    "/validacao/{xml_id}/purchase-orders",
+    response_model=PurchaseOrdersPageSchema,
+)
+async def list_purchase_orders(
+    xml_id: int,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(
+        settings.purchase_order_page_size,
+        ge=1,
+        le=settings.purchase_order_max_page_size,
+    ),
+    cursor: str | None = Query(None, max_length=128),
+    session: AsyncSession = Depends(get_session),
+    x3_client: X3HttpClient = Depends(get_x3_client),
+):
+    tracking = await _get_tracking(
+        tracking_service=TrackingService(session, x3_client),
+        xml_id=xml_id,
+    )
+    xml_import = tracking.xml_import
+
+    if tracking.status not in {
+        FiscalDocumentStatus.ORDER_SELECTION_PENDING,
+        FiscalDocumentStatus.ORDER_NOT_FOUND,
+    }:
+        raise HTTPException(
+            status_code=409,
+            detail="A nota não está aguardando seleção manual de pedido",
+        )
+
+    try:
+        result = await get_purchase_orders_page(
+            cnpj_fornecedor=xml_import.cnpj_emissor,
+            client=x3_client,
+            page_size=page_size,
+            cursor=cursor,
+        )
+    except InvalidOrderCursorError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except httpx.HTTPError as exc:
+        logger.error(f"Erro ao listar pedidos para a nota {xml_id}: {exc}")
+        raise HTTPException(
+            status_code=503,
+            detail="O ERP está indisponível; tente novamente em instantes",
+        ) from exc
+    except ValueError as exc:
+        logger.error(f"Resposta inválida ao listar pedidos para a nota {xml_id}: {exc}")
+        raise HTTPException(
+            status_code=502,
+            detail="O ERP retornou uma resposta inválida para os pedidos",
+        ) from exc
+
+    return PurchaseOrdersPageSchema(
+        orders=[
+            PurchaseOrderOptionSchema(
+                numero=order.pedido,
+                data_pedido=order.data_recebimento,
+                codigo_fornecedor=order.codigo_fornecedor,
+                valor_total=order.valor,
+                operacao_fiscal=order.operacao_fiscal,
+            )
+            for order in result.orders
+        ],
+        page=page,
+        page_size=page_size,
+        has_more=result.next_cursor is not None,
+        next_cursor=result.next_cursor,
+        total_results=result.total_results,
+    )
+
+
 # ---------------
 # Actions API
 # ---------------
@@ -142,8 +246,11 @@ async def execute_action(
 ):
     tracking_service = TrackingService(session, x3_client)
     outbox_service = OutBoxService(session, x3_client)
-    tracking_model = await tracking_service.get_by_tracking_code(
-        code=request.numero_nota_fiscal
+    tracking_model = await _get_tracking(
+        tracking_service=tracking_service,
+        xml_id=request.xml_id,
+        tracking_code=request.numero_nota_fiscal,
+        for_update=request.action == TipoAcao.SEARCH_MANUAL,
     )
     if request.action == TipoAcao.ACCEPT:
         send_reception_event = OutboxEventCreate(
@@ -164,11 +271,119 @@ async def execute_action(
         # Lógica para rejeitar a nota fiscal
         pass
     elif request.action == TipoAcao.SEARCH_MANUAL:
-        tracking_model = await tracking_service.get_by_tracking_code(
-            code=request.numero_nota_fiscal
+        from app.modules.purchase_order.service import PurchaseOrderService
+
+        if not request.numero_pedido:
+            raise HTTPException(
+                status_code=422, detail="Número do pedido é obrigatório"
+            )
+        if not PURCHASE_ORDER_PATTERN.fullmatch(request.numero_pedido):
+            raise HTTPException(status_code=422, detail="Número do pedido inválido")
+        if (
+            request.numero_nota_fiscal
+            and request.numero_nota_fiscal != tracking_model.tracking_code
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="A nota fiscal informada não corresponde ao identificador",
+            )
+
+        if (
+            tracking_model.purchase_order
+            and tracking_model.purchase_order.order == request.numero_pedido
+            and tracking_model.status == FiscalDocumentStatus.ORDER_READY
+        ):
+            await session.commit()
+            return {
+                "success": True,
+                "message": "O pedido já foi confirmado e está em validação",
+            }
+
+        if tracking_model.status not in {
+            FiscalDocumentStatus.ORDER_SELECTION_PENDING,
+            FiscalDocumentStatus.ORDER_NOT_FOUND,
+        }:
+            raise HTTPException(
+                status_code=409,
+                detail="A nota não está disponível para vinculação manual",
+            )
+
+        xml_import = tracking_model.xml_import
+        try:
+            order_summary = await get_order_summary_for_supplier(
+                xml_import.cnpj_emissor,
+                request.numero_pedido,
+                x3_client,
+            )
+            order_items = await get_order_by_order_number(
+                request.numero_pedido, x3_client
+            )
+        except (httpx.HTTPError, ValueError) as exc:
+            logger.error(
+                f"Erro ao validar o pedido {request.numero_pedido} "
+                f"para a nota {tracking_model.id}: {exc}"
+            )
+            raise HTTPException(
+                status_code=502 if isinstance(exc, ValueError) else 503,
+                detail=(
+                    "O ERP retornou uma resposta inválida para o pedido"
+                    if isinstance(exc, ValueError)
+                    else "O ERP está indisponível; não foi possível validar o pedido"
+                ),
+            ) from exc
+
+        supplier_codes = {
+            item.codigo_fornecedor
+            for item in order_items or []
+            if item.codigo_fornecedor
+        }
+        if (
+            not order_summary
+            or order_summary.codigo_fornecedor != xml_import.codigo_fornecedor
+            or not supplier_codes
+            or supplier_codes != {xml_import.codigo_fornecedor}
+        ):
+            logger.warning(
+                f"Pedido {request.numero_pedido} não pertence ao fornecedor "
+                f"{xml_import.codigo_fornecedor} da nota {tracking_model.id}"
+            )
+            raise HTTPException(
+                status_code=422,
+                detail="O pedido selecionado não pertence ao fornecedor da nota",
+            )
+
+        purchase_order_service = PurchaseOrderService(session, x3_client)
+        await purchase_order_service.save_purchase_order(
+            purchase_order_data=request.numero_pedido,
+            tracking_id=tracking_model.id,
+            was_created=False,
+            operacao_fiscal=order_summary.operacao_fiscal,
         )
-        order = await get_order_by_order_number(request.numero_pedido, x3_client)
-        if order:
-            tracking_model.xml_import.codigo_fornecedor == order[0]["codigo_fornecedor"]
+        tracking_model.status = FiscalDocumentStatus.ORDER_READY
+        tracking_model.message = (
+            f"Pedido {request.numero_pedido} selecionado manualmente pelo usuário"
+        )
+
+        await outbox_service.create(
+            OutboxEventCreate(
+                aggregate_type="xml_model",
+                aggregate_id=xml_import.id,
+                tracking_id=tracking_model.id,
+                enqued_by="search_manual",
+                event_type=OutboxEventType.VALIDATE_SELECTED_PURCHASE_ORDER,
+                payload=OutBoxPayload(
+                    quotation_id=tracking_model.id,
+                    quotation_number=tracking_model.tracking_code,
+                    purchase_order=request.numero_pedido,
+                    operacao_fiscal=order_summary.operacao_fiscal,
+                ),
+            )
+        )
+        session.add(tracking_model)
+        await session.commit()
+        return {
+            "success": True,
+            "message": f"Pedido {request.numero_pedido} enviado para validação",
+        }
 
     await session.commit()

@@ -12,9 +12,13 @@ class TrackingRepository(BaseRepository):
     def __init__(self, session: AsyncSession):
         super().__init__(session, DocumentTrackingModel)
 
-    async def create_tracking(self, code: str, method_payment: bool) -> DocumentTrackingModel:
+    async def create_tracking(
+        self, code: str, method_payment: bool
+    ) -> DocumentTrackingModel:
         model = DocumentTrackingModel(
-            tracking_code=code, status=FiscalDocumentStatus.RECEIVED, credit_card_payment=method_payment
+            tracking_code=code,
+            status=FiscalDocumentStatus.RECEIVED,
+            credit_card_payment=method_payment,
         )
         self.session.add(model)
         await self.session.flush()
@@ -28,8 +32,8 @@ class TrackingRepository(BaseRepository):
         result = await self.session.execute(stmt)
         return result.scalars().all()
 
-    async def get_by_id(self, id: int) -> DocumentTrackingModel | None:
-        stmt = (
+    def _details_statement(self, id: int):
+        return (
             select(DocumentTrackingModel)
             .where(DocumentTrackingModel.id == id)
             .options(
@@ -42,6 +46,13 @@ class TrackingRepository(BaseRepository):
             )
         )
 
+    async def get_by_id(self, id: int) -> DocumentTrackingModel | None:
+        stmt = self._details_statement(id)
+        result = await self.session.execute(stmt)
+        return result.scalar_one_or_none()
+
+    async def get_by_id_for_update(self, id: int) -> DocumentTrackingModel | None:
+        stmt = self._details_statement(id).with_for_update()
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
 
@@ -57,5 +68,20 @@ class TrackingRepository(BaseRepository):
             )
         )
 
+        result = await self.session.execute(stmt)
+        return result.scalar_one_or_none()
+
+    async def get_by_tracking_code_for_update(
+        self, code: str
+    ) -> DocumentTrackingModel | None:
+        stmt = (
+            select(DocumentTrackingModel)
+            .where(DocumentTrackingModel.tracking_code == code)
+            .options(
+                selectinload(DocumentTrackingModel.purchase_order),
+                selectinload(DocumentTrackingModel.xml_import),
+            )
+            .with_for_update()
+        )
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()

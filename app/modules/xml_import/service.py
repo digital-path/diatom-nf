@@ -23,7 +23,9 @@ from app.core.types.types import SupplierType
 from app.modules.supplier.integrations.x3.client import create_supplier
 from app.modules.supplier.integrations.x3.mapper import parse_xml_supplier
 from app.modules.xml_import.handlers.factory import XMLHandlerFactory
-from app.modules.xml_import.exceptions.exceptions import EstabelecimentoNotFoundException
+from app.modules.xml_import.exceptions.exceptions import (
+    EstabelecimentoNotFoundException,
+)
 from app.modules.xml_import.integrations.parser import parser_suppliers_name_response
 from app.modules.xml_import.integrations.x3.http.client import fetch_suppliers_client
 from app.modules.xml_import.integrations.x3.http.query import get_order_by_order_number
@@ -253,7 +255,8 @@ class XMLMatcher:
         peso_itens=Decimal("0.25"),
         peso_quantidade=Decimal("0.15"),
         peso_data=Decimal("0.10"),
-        score_minimo=Decimal("0.65"),
+        score_minimo: Decimal | None = None,
+        margem_minima: Decimal | None = None,
         max_combinacoes=3,
         max_concorrencia=5,
         embedding_service: EmbeddingService | None = None,
@@ -264,7 +267,16 @@ class XMLMatcher:
         self.peso_itens = peso_itens
         self.peso_quantidade = peso_quantidade
         self.peso_data = peso_data
-        self.score_minimo = score_minimo
+        self.score_minimo = (
+            score_minimo
+            if score_minimo is not None
+            else settings.xml_match_confidence_threshold
+        )
+        self.margem_minima = (
+            margem_minima
+            if margem_minima is not None
+            else settings.xml_match_min_margin
+        )
         self.max_combinacoes = max_combinacoes
         self.semaphore = asyncio.Semaphore(max_concorrencia)
 
@@ -413,7 +425,10 @@ class XMLMatcher:
                 itens_pedido = [itens_pedido]
 
             for item in itens_pedido:
-                sim_fuzzy = self._similaridade( i_nf["descricao"], item["descricao"], )
+                sim_fuzzy = self._similaridade(
+                    i_nf["descricao"],
+                    item["descricao"],
+                )
                 melhor_fuzzy = max(melhor_fuzzy, sim_fuzzy)
 
                 if sim_fuzzy > Decimal("0.4"):
@@ -423,7 +438,9 @@ class XMLMatcher:
                     )
                     melhor_semantico = max(melhor_semantico, sim_sem)
 
-                logger.info( f"Item '{i_nf['descricao']}' → fuzzy: {melhor_fuzzy:.2%}, semântico: {melhor_semantico:.2%}" )
+                logger.info(
+                    f"Item '{i_nf['descricao']}' → fuzzy: {melhor_fuzzy:.2%}, semântico: {melhor_semantico:.2%}"
+                )
 
                 # 🔥 early stop (performance)
                 if melhor_fuzzy >= Decimal("0.7") or melhor_semantico >= Decimal(
@@ -441,6 +458,128 @@ class XMLMatcher:
             return False
 
         return True
+
+    def _score_data(self, nf, pedido) -> Decimal:
+        try:
+            data_pedido = parse(str(pedido["data"]))
+            diff_dias = abs((nf["data"].date() - data_pedido.date()).days)
+        except Exception as e:
+            logger.warning(f"Não foi possível comparar a data do pedido: {e}")
+            return Decimal(0)
+
+        return max(
+            Decimal(0),
+            Decimal(1) - (Decimal(diff_dias) / Decimal(180)),
+        )
+
+    def _score_itens(self, itens_nf, itens_pedido) -> tuple[Decimal, Decimal, bool]:
+        if not itens_nf or not itens_pedido:
+            return Decimal(0), Decimal(0), False
+
+        itens_disponiveis = list(itens_pedido)
+        scores_descricao = []
+        scores_quantidade = []
+        tem_descricao_generica = any(
+            self.is_generic_description(item.get("descricao", ""))
+            for item in [*itens_nf, *itens_pedido]
+        )
+
+        for item_nf in itens_nf:
+            melhor_score = None
+            melhor_indice = None
+            melhor_descricao = Decimal(0)
+            melhor_quantidade = Decimal(0)
+
+            for indice, item_pedido in enumerate(itens_disponiveis):
+                score_descricao = self._similaridade(
+                    item_nf["descricao"], item_pedido["descricao"]
+                )
+                if score_descricao > Decimal("0.4"):
+                    score_semantico = self._similaridade_semantica(
+                        item_nf["descricao"], item_pedido["descricao"]
+                    )
+                    score_descricao = max(score_descricao, score_semantico)
+
+                quantidade_nf = Decimal(item_nf.get("quantidade") or 0)
+                quantidade_pedido = Decimal(item_pedido.get("quantidade") or 0)
+                base_quantidade = max(
+                    abs(quantidade_nf), abs(quantidade_pedido), Decimal(1)
+                )
+                score_quantidade = max(
+                    Decimal(0),
+                    Decimal(1)
+                    - (abs(quantidade_nf - quantidade_pedido) / base_quantidade),
+                )
+                score = (score_descricao * Decimal("0.7")) + (
+                    score_quantidade * Decimal("0.3")
+                )
+
+                if melhor_score is None or score > melhor_score:
+                    melhor_score = score
+                    melhor_indice = indice
+                    melhor_descricao = score_descricao
+                    melhor_quantidade = score_quantidade
+
+            if melhor_indice is None:
+                scores_descricao.append(Decimal(0))
+                scores_quantidade.append(Decimal(0))
+                continue
+
+            itens_disponiveis.pop(melhor_indice)
+            scores_descricao.append(melhor_descricao)
+            scores_quantidade.append(melhor_quantidade)
+
+        media_descricao = sum(scores_descricao, Decimal(0)) / Decimal(
+            len(scores_descricao)
+        )
+        media_quantidade = sum(scores_quantidade, Decimal(0)) / Decimal(
+            len(scores_quantidade)
+        )
+
+        if tem_descricao_generica:
+            # Descrição genérica não permite afirmar que os itens são os mesmos.
+            media_descricao = min(media_descricao, Decimal("0.25"))
+
+        return media_descricao, media_quantidade, tem_descricao_generica
+
+    def _score_candidates(self, nf, candidatos) -> list[dict]:
+        peso_total = (
+            self.peso_valor + self.peso_itens + self.peso_quantidade + self.peso_data
+        )
+        if peso_total <= 0:
+            raise ValueError("Os pesos de correspondência devem ser positivos")
+
+        resultados = []
+        for candidato in candidatos:
+            score_valor = self._score_valor(nf["valor"], candidato["valor"])
+            score_itens, score_quantidade, generico = self._score_itens(
+                nf["itens"], candidato["itens"]
+            )
+            score_data = self._score_data(nf, candidato)
+            score = (
+                score_valor * self.peso_valor
+                + score_itens * self.peso_itens
+                + score_quantidade * self.peso_quantidade
+                + score_data * self.peso_data
+            ) / peso_total
+
+            resultados.append(
+                {
+                    **candidato,
+                    "score": score,
+                    "score_valor": score_valor,
+                    "score_itens": score_itens,
+                    "score_quantidade": score_quantidade,
+                    "score_data": score_data,
+                    "descricao_generica": generico,
+                }
+            )
+
+        return sorted(
+            resultados,
+            key=lambda item: (item["score"], item["raw"].pedido),
+            reverse=True,
+        )
 
     def same_item(
         self, *, result: dict, item: XMLImportItems, threshold=Decimal("0.8")
@@ -494,45 +633,74 @@ class XMLMatcher:
 
         candidatos = [c for c in candidatos if c]
 
-        candidatos = self._filtrar_candidatos(nf, candidatos)
-
-        for p in candidatos:
-            is_generico = any(
-                self.is_generic_description(i["descricao"]) for i in p["itens"]
-            )
-            if is_generico:
-                logger.info(
-                    f"Pedido {p['raw'].pedido} tem descrição genérica, aplicando regra de match generico"
-                )
-                return {
-                    "tipo": TipoPedido.GENERICO,
-                    "pedido": p["raw"],
-                    "motivo": "DESCRICAO_GENERICA",
-                    "confianca": Decimal(1),
-                }
-
-            if self._match_direto_1x1(nf, p):
-                return {
-                    "tipo": TipoPedido.UNICO,
-                    "pedido": p["raw"],
-                    "motivo": "MATCH_DIRETO_1X1",
-                    "confianca": Decimal(1),
-                }
-            s_valor = self._score_valor(nf["valor"], p["valor"])
-
-            if s_valor < Decimal("0.95"):
-                continue  # ❌ valor não bate → ignora
-            if not self._itens_batem(nf["itens"], p["itens"]):
-                return {
-                    "tipo": TipoPedido.NAO_ENCONTRADO,
-                    "motivo": "VALOR_OK_ITENS_DIVERGENTES",
-                    "confianca": Decimal(0),
-                }
+        if not candidatos:
             return {
-                "tipo": TipoPedido.UNICO,
-                "pedido": p["raw"],
-                "confianca": Decimal(1),
+                "tipo": TipoPedido.NAO_ENCONTRADO,
+                "motivo": "SEM_CANDIDATOS_DO_FORNECEDOR",
+                "confianca": Decimal(0),
+                "candidatos_avaliados": 0,
             }
+
+        candidatos_avaliados = self._score_candidates(nf, candidatos)
+        melhor = candidatos_avaliados[0]
+        segundo_score = (
+            candidatos_avaliados[1]["score"]
+            if len(candidatos_avaliados) > 1
+            else Decimal(0)
+        )
+        margem = melhor["score"] - segundo_score
+        base_resultado = {
+            "confianca": melhor["score"],
+            "margem": margem,
+            "candidatos_avaliados": len(candidatos_avaliados),
+            "scores": {
+                "valor": melhor["score_valor"],
+                "itens": melhor["score_itens"],
+                "quantidade": melhor["score_quantidade"],
+                "data": melhor["score_data"],
+            },
+        }
+
+        logger.info(
+            "Correspondência de pedido: melhor={} score={:.4f} "
+            "segundo={:.4f} margem={:.4f} candidatos={}".format(
+                melhor["raw"].pedido,
+                float(melhor["score"]),
+                float(segundo_score),
+                float(margem),
+                len(candidatos_avaliados),
+            )
+        )
+
+        if melhor["score"] < self.score_minimo:
+            return {
+                **base_resultado,
+                "tipo": TipoPedido.DUVIDA,
+                "motivo": "CONFIANCA_INSUFICIENTE",
+            }
+
+        if len(candidatos_avaliados) > 1 and margem < self.margem_minima:
+            return {
+                **base_resultado,
+                "tipo": TipoPedido.DUVIDA,
+                "motivo": "CANDIDATOS_MUITO_PROXIMOS",
+            }
+
+        if melhor["descricao_generica"]:
+            return {
+                **base_resultado,
+                "tipo": TipoPedido.DUVIDA,
+                "motivo": "DESCRICAO_GENERICA",
+            }
+
+        return {
+            **base_resultado,
+            "tipo": TipoPedido.UNICO,
+            "pedido": melhor["raw"],
+            "motivo": "MATCH_DIRETO_1X1"
+            if self._match_direto_1x1(nf, melhor)
+            else "MELHOR_CANDIDATO",
+        }
 
     async def match_itens(self, resultado) -> list[MatchExtra]:
         pedido = resultado["pedido"]
@@ -577,5 +745,5 @@ class MatchResultService(BaseService):
 
     async def update_lines(self, pohnum: str, item: MatchExtra) -> int:
         if int(item.linha) > 999:
-            linha = int(item.linha / 1000) 
+            linha = int(item.linha / 1000)
         return await self.repo.update_lines(pohnum=pohnum, item=item, linha=linha)

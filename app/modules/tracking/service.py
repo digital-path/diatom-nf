@@ -10,7 +10,9 @@ from app.shared.services.document_counter_service import DocumentCounterService
 
 def tracking_to_dict(tracking: DocumentTrackingModel):
     order = tracking.purchase_order.order if tracking.purchase_order else None
-    found = not tracking.purchase_order.was_created if tracking.purchase_order else False
+    found = (
+        not tracking.purchase_order.was_created if tracking.purchase_order else False
+    )
     status = resolve_front_status(tracking.status, tracking.xml_import.status)
     return {
         "id": tracking.id,
@@ -42,8 +44,16 @@ class TrackingService(BaseService):
             return [tracking_to_dict(tracking) for tracking in models]
         return []
 
-    async def get_by_id(self, id: int) -> DocumentTrackingModel | None:
+    async def get_by_id(
+        self, id: int, *, for_update: bool = False
+    ) -> DocumentTrackingModel | None:
+        if for_update:
+            return await self.repo.get_by_id_for_update(id)
         return await self.repo.get_by_id(id)
 
-    async def get_by_tracking_code(self, code: str) -> DocumentTrackingModel | None:
+    async def get_by_tracking_code(
+        self, code: str, *, for_update: bool = False
+    ) -> DocumentTrackingModel | None:
+        if for_update:
+            return await self.repo.get_by_tracking_code_for_update(code)
         return await self.repo.get_by_tracking_code(code)

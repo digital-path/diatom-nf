@@ -1,4 +1,6 @@
-from pydantic import Field, RedisDsn, PostgresDsn
+from decimal import Decimal
+
+from pydantic import Field, RedisDsn
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -13,6 +15,10 @@ class Config(BaseSettings):
     REDIS_DSN: RedisDsn
     user_x3: str = Field(alias="USERX3")
     password_x3: str = Field(alias="PASSWORDX3")
+    xml_match_confidence_threshold: Decimal = Field(default=Decimal("0.90"), ge=0, le=1)
+    xml_match_min_margin: Decimal = Field(default=Decimal("0.10"), ge=0, le=1)
+    purchase_order_page_size: int = Field(default=25, ge=1, le=50)
+    purchase_order_max_page_size: int = Field(default=50, ge=1, le=50)
     model_config = SettingsConfigDict(
         env_file=".env", env_file_encoding="utf-8", extra="ignore"
     )

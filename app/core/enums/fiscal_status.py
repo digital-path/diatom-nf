@@ -6,6 +6,7 @@ class FiscalDocumentStatus(StrEnum):
     PARSED = "PARSED"
     ORDER_FOUND = "ORDER_FOUND"
     ORDER_NOT_FOUND = "ORDER_NOT_FOUND"
+    ORDER_SELECTION_PENDING = "ORDER_SELECTION_PENDING"
     ORDER_CREATED = "ORDER_CREATED"
     ORDER_READY = "ORDER_READY"
     RECEPTION_PENDING = "RECEPTION_PENDING"
@@ -24,6 +25,7 @@ STATUS_LABELS_PT = {
     "PARSED": "Analisamos o documento",
     "ORDER_FOUND": "Encontramos seu pedido",
     "ORDER_NOT_FOUND": "Não encontramos o pedido",
+    "ORDER_SELECTION_PENDING": "Escolha de pedido necessária",
     "ORDER_CREATED": "Criamos o pedido",
     "ORDER_READY": "Pedido pronto",
     "RECEPTION_PENDING": "Aguardando Recepção",

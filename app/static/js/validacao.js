@@ -6,6 +6,16 @@
 var currentValidationData = null;
 var currentAction = null;
 var currentXmlId = null;
+var pendingManualOrder = null;
+var manualLinkInFlight = false;
+var orderSelectionState = {
+  page: 1,
+  pageSize: 25,
+  cursors: [null],
+  nextCursor: null,
+  hasMore: false,
+  loading: false
+};
 
 // Status automáticos - não requerem ação do usuário
 // Quando o status estiver de RECEPTION_PENDING para baixo, o processo é automático
@@ -54,6 +64,30 @@ function getXmlIdFromUrl() {
 
 function formatCurrency(value) {
   return value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+}
+
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#039;');
+}
+
+function formatOrderDate(value) {
+  if (!value) return 'N/A';
+  var raw = String(value);
+  if (/^\d{8}$/.test(raw)) {
+    return raw.slice(6, 8) + '/' + raw.slice(4, 6) + '/' + raw.slice(0, 4);
+  }
+  var parsed = new Date(raw);
+  return Number.isNaN(parsed.getTime()) ? raw : parsed.toLocaleDateString('pt-BR');
+}
+
+function extractApiError(errorData, response) {
+  return errorData?.detail || errorData?.message ||
+    'Erro ' + response.status + ': ' + response.statusText;
 }
 
 function calculateTotal(items) {
@@ -135,7 +169,7 @@ function fetchValidationData(xmlId) {
       if (!response.ok) {
         return response.json().catch(function () { return null; })
           .then(function (errorData) {
-            throw new Error(errorData?.message || 'Erro ' + response.status + ': ' + response.statusText);
+            throw new Error(extractApiError(errorData, response));
           });
       }
       return response.json();
@@ -159,7 +193,7 @@ function sendAction(action, payload) {
       if (!response.ok) {
         return response.json().catch(function () { return null; })
           .then(function (errorData) {
-            throw new Error(errorData?.message || 'Erro ' + response.status + ': ' + response.statusText);
+            throw new Error(extractApiError(errorData, response));
           });
       }
       return response.json();
@@ -236,7 +270,7 @@ function renderXmlData(xml) {
     '</div>';
 }
 
-function renderErpData(erp, found) {
+function renderErpData(erp, found, selectionRequired) {
   var container = document.getElementById('erpData');
   var card = document.getElementById('erpCard');
 
@@ -246,7 +280,11 @@ function renderErpData(erp, found) {
       '<div class="not-found-icon">' +
       '<i class="fas fa-search"></i>' +
       '</div>' +
-      '<p class="not-found-text">Pedido não encontrado no ERP</p>';
+      '<p class="not-found-text">' +
+      (selectionRequired
+        ? 'Pedido ainda não confirmado. Selecione uma das opções abaixo.'
+        : 'Pedido não encontrado no ERP') +
+      '</p>';
     return;
   }
 
@@ -439,6 +477,12 @@ function renderStatus(validationResult) {
       description = 'O pedido referenciado no XML não foi localizado no sistema ERP.';
       bannerClass = 'info';
       break;
+    case 'order_selection_required':
+      icon = 'fa-list-check';
+      title = 'Seleção Manual Necessária';
+      description = 'Há mais de uma possibilidade, ou a confiança da correspondência não é suficiente. Nenhum pedido foi vinculado automaticamente.';
+      bannerClass = 'warning';
+      break;
     default:
       icon = 'fa-question-circle';
       title = 'Status Desconhecido';
@@ -516,6 +560,18 @@ function renderAction(validationResult) {
         '<div class="action-info">' +
         '<i class="fas fa-info-circle"></i>' +
         '<p><strong>Informação:</strong> Um novo pedido será criado automaticamente com os dados do XML. Certifique-se de revisar os dados do novo pedido.</p>' +
+        '</div>';
+      break;
+    case 'order_selection_required':
+      steps = [
+        { title: 'Escolher Pedido', description: 'Selecione explicitamente um pedido retornado para o fornecedor.' },
+        { title: 'Validar Itens', description: 'O sistema comparará a nota com o pedido escolhido antes de prosseguir.' },
+        { title: 'Confirmar Processamento', description: 'Recepção e faturamento só avançam após a validação das regras atuais.' }
+      ];
+      alertHtml =
+        '<div class="action-info">' +
+        '<i class="fas fa-shield-alt"></i>' +
+        '<p><strong>Segurança:</strong> a lista não altera a nota. O vínculo acontece apenas depois de uma confirmação explícita.</p>' +
         '</div>';
       break;
     default:
@@ -635,6 +691,14 @@ function renderUserActions(validationResult) {
         '</button>';
       break;
 
+    case 'order_selection_required':
+      buttonsHtml =
+        '<button class="action-btn reject" data-action="reject" data-requires-observation="true">' +
+        '<i class="fas fa-times-circle"></i>' +
+        'Rejeitar XML' +
+        '</button>';
+      break;
+
     default:
       buttonsHtml =
         '<button class="action-btn reject" data-action="reject" data-requires-observation="true">' +
@@ -700,14 +764,15 @@ function validateData(xml, erp, found, itemStatuses) {
 // ==========================================
 
 function loadValidationData(data) {
+  // Validar dados (se o backend não enviar validationResult)
+  var validationResult = data.validationResult || validateData(data.xml, data.erp, data.found);
+  var selectionRequired = validationResult.type === 'order_selection_required';
+
   // Renderizar dados do XML
   renderXmlData(data.xml);
 
   // Renderizar dados do ERP
-  renderErpData(data.erp, data.found);
-
-  // Validar dados (se o backend não enviar validationResult)
-  var validationResult = data.validationResult || validateData(data.xml, data.erp, data.found);
+  renderErpData(data.erp, data.found, selectionRequired);
 
   // Obter o status do ERP (data.erp.status)
   var currentStatus = (data.erp && data.erp.status) ? data.erp.status : null;
@@ -727,6 +792,7 @@ function loadValidationData(data) {
   renderComparison(data.xml, data.erp, data.found);
   renderTotals(data.xml, data.erp, data.found);
   renderAction(validationResult);
+  renderOrderSelection(selectionRequired);
 
 
   var userActionsSection = document.getElementById('userActionsSection');
@@ -742,6 +808,154 @@ function loadValidationData(data) {
 
   // Mostrar conteúdo
   showContent();
+}
+
+// ==========================================
+// SELEÇÃO MANUAL DE PEDIDO
+// ==========================================
+
+function hideOrderSelectionStates() {
+  ['orderSelectionLoading', 'orderSelectionError', 'orderSelectionEmpty', 'orderSelectionList']
+    .forEach(function (id) {
+      document.getElementById(id).classList.add('hidden');
+    });
+}
+
+function renderOrderSelection(required) {
+  var section = document.getElementById('orderSelectionSection');
+
+  if (!required) {
+    section.classList.add('hidden');
+    section.classList.remove('visible');
+    return;
+  }
+
+  pendingManualOrder = null;
+  orderSelectionState = {
+    page: 1,
+    pageSize: 25,
+    cursors: [null],
+    nextCursor: null,
+    hasMore: false,
+    loading: false,
+    currentOrders: []
+  };
+  section.classList.remove('hidden');
+  section.classList.add('visible');
+  loadPurchaseOrders(null);
+}
+
+function updateOrderPagination() {
+  document.getElementById('orderSelectionPrev').disabled =
+    orderSelectionState.loading || orderSelectionState.page <= 1;
+  document.getElementById('orderSelectionNext').disabled =
+    orderSelectionState.loading || !orderSelectionState.hasMore;
+  document.getElementById('orderSelectionPage').textContent =
+    'Página ' + orderSelectionState.page;
+}
+
+function loadPurchaseOrders(cursor) {
+  if (orderSelectionState.loading || !currentXmlId) return;
+
+  orderSelectionState.loading = true;
+  hideOrderSelectionStates();
+  document.getElementById('orderSelectionLoading').classList.remove('hidden');
+  updateOrderPagination();
+
+  var params = new URLSearchParams({
+    page: String(orderSelectionState.page),
+    page_size: String(orderSelectionState.pageSize)
+  });
+  if (cursor) params.set('cursor', cursor);
+
+  fetch(
+    '/api/v1/xml/validacao/' + encodeURIComponent(currentXmlId) +
+    '/purchase-orders?' + params.toString(),
+    {
+      method: 'GET',
+      headers: { 'Accept': 'application/json' },
+      credentials: 'same-origin'
+    }
+  )
+    .then(function (response) {
+      if (!response.ok) {
+        return response.json().catch(function () { return null; })
+          .then(function (errorData) {
+            throw new Error(extractApiError(errorData, response));
+          });
+      }
+      return response.json();
+    })
+    .then(function (data) {
+      orderSelectionState.loading = false;
+      orderSelectionState.currentOrders = data.orders || [];
+      orderSelectionState.nextCursor = data.next_cursor || null;
+      orderSelectionState.hasMore = Boolean(data.has_more);
+      hideOrderSelectionStates();
+
+      if (!orderSelectionState.currentOrders.length) {
+        document.getElementById('orderSelectionEmpty').classList.remove('hidden');
+      } else {
+        renderPurchaseOrderRows(orderSelectionState.currentOrders);
+        document.getElementById('orderSelectionList').classList.remove('hidden');
+      }
+      updateOrderPagination();
+    })
+    .catch(function (error) {
+      orderSelectionState.loading = false;
+      hideOrderSelectionStates();
+      document.getElementById('orderSelectionErrorMessage').textContent =
+        error.message || 'Falha ao consultar o ERP.';
+      document.getElementById('orderSelectionError').classList.remove('hidden');
+      updateOrderPagination();
+    });
+}
+
+function renderPurchaseOrderRows(orders) {
+  var body = document.getElementById('orderSelectionBody');
+  body.innerHTML = orders.map(function (order, index) {
+    return '<tr>' +
+      '<td><strong>' + escapeHtml(order.numero) + '</strong></td>' +
+      '<td>' + escapeHtml(formatOrderDate(order.data_pedido)) + '</td>' +
+      '<td>' + escapeHtml(order.codigo_fornecedor) + '</td>' +
+      '<td>' + (order.valor_total == null
+        ? 'N/A'
+        : escapeHtml(formatCurrency(Number(order.valor_total)))) + '</td>' +
+      '<td><button type="button" class="order-select-btn" data-order-index="' +
+      index + '">Selecionar</button></td>' +
+      '</tr>';
+  }).join('');
+
+  body.querySelectorAll('.order-select-btn').forEach(function (button) {
+    button.addEventListener('click', function () {
+      var order = orderSelectionState.currentOrders[
+        Number(button.getAttribute('data-order-index'))
+      ];
+      if (!order) return;
+      pendingManualOrder = order;
+      currentAction = 'search_manual';
+      showModal('search_manual');
+    });
+  });
+}
+
+function showPreviousOrderPage() {
+  if (orderSelectionState.loading || orderSelectionState.page <= 1) return;
+  orderSelectionState.page -= 1;
+  loadPurchaseOrders(orderSelectionState.cursors[orderSelectionState.page - 1]);
+}
+
+function showNextOrderPage() {
+  if (orderSelectionState.loading || !orderSelectionState.nextCursor) return;
+  var nextCursor = orderSelectionState.nextCursor;
+  orderSelectionState.cursors[orderSelectionState.page] = nextCursor;
+  orderSelectionState.page += 1;
+  loadPurchaseOrders(nextCursor);
+}
+
+function retryOrderSelection() {
+  if (orderSelectionState.loading) return;
+  loadPurchaseOrders(orderSelectionState.cursors[orderSelectionState.page - 1]);
 }
 
 // ==========================================
@@ -877,6 +1091,28 @@ function getModalConfig(action) {
         '<div class="detail-row">' +
         '<span class="detail-label">Itens</span>' +
         '<span class="detail-value">' + (data?.xml?.itens?.length || 0) + ' produtos</span>' +
+        '</div>'
+    },
+    search_manual: {
+      type: 'warning',
+      title: 'Confirmar Pedido Selecionado',
+      message: 'O pedido será validado contra esta nota fiscal antes de continuar o processamento.',
+      details:
+        '<div class="detail-row">' +
+        '<span class="detail-label">Nota Fiscal</span>' +
+        '<span class="detail-value">' + escapeHtml(data?.xml?.numero || 'N/A') + '</span>' +
+        '</div>' +
+        '<div class="detail-row">' +
+        '<span class="detail-label">Pedido Selecionado</span>' +
+        '<span class="detail-value">' + escapeHtml(pendingManualOrder?.numero || 'N/A') + '</span>' +
+        '</div>' +
+        '<div class="detail-row">' +
+        '<span class="detail-label">Valor do Pedido</span>' +
+        '<span class="detail-value">' +
+        (pendingManualOrder?.valor_total == null
+          ? 'N/A'
+          : escapeHtml(formatCurrency(Number(pendingManualOrder.valor_total)))) +
+        '</span>' +
         '</div>'
     }
   };
@@ -1024,9 +1260,15 @@ function executeAction(action, observation) {
  * Envia somente: número da nota fiscal, número do pedido e tipo de ação
  */
 function executeManualOrderAction(orderNumber) {
-  // Payload simplificado - envia somente os dados essenciais
+  if (manualLinkInFlight) return;
+  manualLinkInFlight = true;
+
+  var selectButtons = document.querySelectorAll('.order-select-btn');
+  selectButtons.forEach(function (button) { button.disabled = true; });
+
   var payload = {
     action: 'search_manual',
+    xmlId: Number(currentXmlId),
     numeroNotaFiscal: currentValidationData?.xml?.numero || null,
     numeroPedido: orderNumber,
     tipoAcao: 'vinculacao_manual'
@@ -1048,13 +1290,13 @@ function executeManualOrderAction(orderNumber) {
       if (!response.ok) {
         return response.json().catch(function () { return null; })
           .then(function (errorData) {
-            throw new Error(errorData?.message || 'Erro ' + response.status + ': ' + response.statusText);
+            throw new Error(extractApiError(errorData, response));
           });
       }
       return response.json();
     })
-    .then(function () {
-      showToast('success', 'Pedido Vinculado', 'Nota fiscal vinculada ao pedido ' + orderNumber + ' com sucesso.');
+    .then(function (data) {
+      showToast('success', 'Pedido Confirmado', data?.message || 'Pedido enviado para validação.');
 
       // Evento customizado para integrações
       window.dispatchEvent(new CustomEvent('validationAction', { detail: payload }));
@@ -1063,16 +1305,26 @@ function executeManualOrderAction(orderNumber) {
       if (typeof window.onValidationAction === 'function') {
         window.onValidationAction(payload);
       }
+
+      pendingManualOrder = null;
+      setTimeout(function () {
+        initValidation(currentXmlId);
+      }, 600);
     })
     .catch(function (error) {
       console.error('Erro ao vincular pedido:', error);
       showToast('error', 'Erro', error.message || 'Não foi possível vincular o pedido.');
+      selectButtons.forEach(function (button) { button.disabled = false; });
+    })
+    .finally(function () {
+      manualLinkInFlight = false;
     });
 }
 
 function buildPayload(action, extraData) {
   return {
     action: action,
+    xmlId: Number(currentXmlId),
     numeroNotaFiscal: currentValidationData?.xml?.numero || null,
     numeroPedido: extraData?.numeroPedido || currentValidationData?.erp?.numero || null,
     tipoAcao: mapTipoAcao(action),
@@ -1094,9 +1346,16 @@ document.addEventListener('DOMContentLoaded', function () {
   }
 
   // Modal de confirmação
-  document.getElementById('modalCancel').addEventListener('click', hideModal);
+  document.getElementById('modalCancel').addEventListener('click', function () {
+    hideModal();
+    pendingManualOrder = null;
+  });
   document.getElementById('modalConfirm').addEventListener('click', function () {
     hideModal();
+    if (currentAction === 'search_manual' && pendingManualOrder) {
+      executeManualOrderAction(pendingManualOrder.numero);
+      return;
+    }
     executeAction(currentAction);
   });
 
@@ -1134,7 +1393,10 @@ document.addEventListener('DOMContentLoaded', function () {
 
   // Fechar modal ao clicar fora
   document.getElementById('modalOverlay').addEventListener('click', function (e) {
-    if (e.target === this) hideModal();
+    if (e.target === this) {
+      hideModal();
+      pendingManualOrder = null;
+    }
   });
 
   document.getElementById('observationModalOverlay').addEventListener('click', function (e) {
@@ -1144,6 +1406,10 @@ document.addEventListener('DOMContentLoaded', function () {
   document.getElementById('manualOrderModalOverlay').addEventListener('click', function (e) {
     if (e.target === this) hideManualOrderModal();
   });
+
+  document.getElementById('orderSelectionPrev').addEventListener('click', showPreviousOrderPage);
+  document.getElementById('orderSelectionNext').addEventListener('click', showNextOrderPage);
+  document.getElementById('orderSelectionRetry').addEventListener('click', retryOrderSelection);
 });
 
 // ==========================================
