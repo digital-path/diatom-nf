@@ -12,3 +12,11 @@ class TipoPedido(str, enum.Enum):
 class TipoAssociacao(str, enum.Enum):
     CONVENCIONAL = "convencional"
     USO_CONSUMO = "uso_consumo"
+
+
+class OrderSearchStatus(str, enum.Enum):
+    AGUARDANDO_PESQUISA = "aguardando_pesquisa"
+    PESQUISANDO = "pesquisando"
+    NAO_ENCONTRADO = "nao_encontrado"
+    SELECAO_MANUAL = "selecao_manual"
+    ENCONTRADO = "encontrado"

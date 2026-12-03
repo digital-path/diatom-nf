@@ -42,6 +42,18 @@ class InvalidOrderCursorError(ValueError):
 
 
 def validate_order_cursor(cursor: str | None) -> str | None:
+    """
+    Valida o cursor de paginação retornado pelo X3.
+
+    Args:
+        cursor: Cursor opcional no formato ``lt/le/gt/ge.<chave>``.
+
+    Returns:
+        str | None: O próprio cursor quando válido ou ``None`` quando ausente.
+
+    Raises:
+        InvalidOrderCursorError: Quando o cursor não segue o padrão permitido.
+    """
     if not cursor:
         return None
     if not ORDER_CURSOR_PATTERN.fullmatch(cursor):
@@ -114,6 +126,25 @@ async def get_purchase_orders_page(
     page_size: int = settings.purchase_order_page_size,
     cursor: str | None = None,
 ) -> PurchaseOrdersPage:
+    """
+    Consulta uma página de pedidos de um fornecedor no X3.
+
+    Args:
+        cnpj_fornecedor: CNPJ usado no filtro ``XQBPACRN``.
+        client: Cliente autenticado do X3.
+        page_size: Quantidade máxima de registros; limitada pela configuração.
+        cursor: Cursor da página anterior.
+
+    Returns:
+        PurchaseOrdersPage: Pedidos, próximo cursor e total quando informado.
+
+    Efeitos colaterais:
+        Executa chamada HTTP de leitura ao X3.
+
+    Observações:
+        A função não inventa filtro de status de pedido. A listagem representa
+        os pedidos disponíveis na representação ``YVSPYT2``.
+    """
     # YVSPYT2 does not currently expose a verified open-order status field in
     # this project. Do not add an invented WHERE clause; the caller must treat
     # this as the supplier's available order list until the X3 contract adds it.
@@ -139,6 +170,20 @@ async def get_order_summary_for_supplier(
     order_number: str,
     client: X3HttpClient,
 ) -> Pedidos | None:
+    """
+    Busca o resumo de um pedido específico dentro do fornecedor.
+
+    Args:
+        cnpj_fornecedor: CNPJ do fornecedor.
+        order_number: Número ``POHNUM`` do pedido.
+        client: Cliente autenticado do X3.
+
+    Returns:
+        Pedidos | None: Resumo encontrado e pertencente ao fornecedor.
+
+    Efeitos colaterais:
+        Executa chamada HTTP de leitura ao X3.
+    """
     url = mount_cnpj_fornecedor_url(
         cnpj_fornecedor,
         qtd_items=1,
@@ -152,6 +197,24 @@ async def get_order_summary_for_supplier(
 async def get_order_by_order_number(
     order_number: str, client: X3HttpClient
 ) -> list["MatchExtra"] | None:
+    """
+    Consulta todas as linhas disponíveis de um pedido no X3.
+
+    Args:
+        order_number: Número ``POHNUM`` do pedido.
+        client: Cliente autenticado do X3.
+
+    Returns:
+        list[MatchExtra] | None: Linhas normalizadas do pedido.
+
+    Efeitos colaterais:
+        Executa chamada HTTP de leitura ao X3.
+
+    Observações:
+        Cada linha deve conter quantidade, preço, unidade quando disponível,
+        código, CFOP e ``POPLIN``. A associação XML × pedido depende dessa
+        resposta como fonte primária dos itens.
+    """
     url = mount_pohnum_url(order_number, qtd_items=500)
     payload = await get_order_by_bps_num(client=client, url=url)
     return parser_x3_to_product(payload)

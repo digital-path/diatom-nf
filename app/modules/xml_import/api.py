@@ -8,15 +8,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.enums.fiscal_status import FiscalDocumentStatus
-from app.core.enums.xml_import_status import TipoAcao
+from app.core.enums.xml_import_status import TipoAcao, XMLStatus
 from app.core.integrations.x3 import X3HttpClient
 from app.core.logging import logger
 
 from app.modules.outbox.schemas.db_schema import OutboxEventCreate, OutBoxPayload
 from app.modules.outbox.service import OutBoxService
+from app.modules.reception.service import ReceptionService
 from app.modules.tracking.schemas.domain import ValidacaoResponseSchema
 from app.modules.tracking.schemas.respost import RecebidosRespostListSchema
-from app.modules.tracking.service import TrackingService
+from app.modules.tracking.service import (
+    TrackingService,
+    can_unlink_purchase_order,
+)
 from app.modules.xml_import.deps import file_extract
 from app.modules.xml_import.exceptions.exceptions import (
     XmlAlreadyExistsException,
@@ -388,7 +392,11 @@ async def execute_action(
         tracking_service=tracking_service,
         xml_id=request.xml_id,
         tracking_code=request.numero_nota_fiscal,
-        for_update=request.action == TipoAcao.SEARCH_MANUAL,
+        for_update=request.action
+        in {
+            TipoAcao.SEARCH_MANUAL,
+            TipoAcao.UNLINK_ORDER,
+        },
     )
     if request.action == TipoAcao.ACCEPT:
         send_reception_event = OutboxEventCreate(
@@ -497,6 +505,7 @@ async def execute_action(
             was_created=False,
             operacao_fiscal=order_summary.operacao_fiscal,
         )
+        tracking_model.automatic_order_match_blocked = True
         tracking_model.status = FiscalDocumentStatus.ORDER_READY
         tracking_model.message = (
             f"Pedido {request.numero_pedido} selecionado manualmente pelo usuário"
@@ -522,6 +531,116 @@ async def execute_action(
         return {
             "success": True,
             "message": f"Pedido {request.numero_pedido} enviado para validação",
+        }
+    elif request.action == TipoAcao.UNLINK_ORDER:
+        from app.modules.purchase_order.service import PurchaseOrderService
+
+        if not tracking_model.purchase_order:
+            raise HTTPException(
+                status_code=409,
+                detail="A nota não possui um pedido associado para desassociar",
+            )
+        if not can_unlink_purchase_order(tracking_model):
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "A associação não pode ser desfeita porque o processo já "
+                    "avançou para recepção ou faturamento no ERP"
+                ),
+            )
+
+        try:
+            reception_in_x3 = await ReceptionService(
+                session=session,
+                client=x3_client,
+            ).get_by_pohnum(tracking_model.purchase_order.order)
+        except (httpx.HTTPError, ValueError, TypeError, KeyError) as exc:
+            logger.error(
+                f"Erro ao verificar recepção do pedido "
+                f"{tracking_model.purchase_order.order} antes da "
+                f"desassociação: {exc}"
+            )
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "Não foi possível confirmar no ERP que a nota ainda não "
+                    "possui recepção; a desassociação foi bloqueada"
+                ),
+            ) from exc
+        if reception_in_x3:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "O pedido já possui recepção no ERP e não pode ser "
+                    "desassociado com segurança"
+                ),
+            )
+
+        active_events = await outbox_service.list_active_by_tracking(
+            tracking_id=tracking_model.id,
+            event_types={
+                OutboxEventType.UPDATE_ORDER.value,
+                OutboxEventType.ORDER_CREATED.value,
+                OutboxEventType.CREATED_PRODUCT.value,
+                OutboxEventType.RECEIPT_CREATED.value,
+                OutboxEventType.BILLING_CREATED.value,
+            },
+        )
+        blocking_events = [
+            event
+            for event in active_events
+            if event.event_type
+            in {
+                OutboxEventType.UPDATE_ORDER.value,
+                OutboxEventType.ORDER_CREATED.value,
+                OutboxEventType.CREATED_PRODUCT.value,
+            }
+        ]
+        if blocking_events:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "O pedido já possui processamento ativo no ERP e não pode "
+                    "ser desassociado com segurança"
+                ),
+            )
+
+        associated_order = tracking_model.purchase_order.order
+        purchase_order_service = PurchaseOrderService(session, x3_client)
+        for event in active_events:
+            await outbox_service.abandon_event(
+                event,
+                error=(
+                    f"Evento cancelado pela desassociação do pedido "
+                    f"{associated_order} da nota {tracking_model.id}"
+                ),
+            )
+        deleted = await purchase_order_service.delete_by_tracking_id(
+            tracking_model.id
+        )
+        if not deleted:
+            raise HTTPException(
+                status_code=409,
+                detail="O vínculo do pedido já foi removido",
+            )
+
+        tracking_model.automatic_order_match_blocked = True
+        tracking_model.status = FiscalDocumentStatus.ORDER_SELECTION_PENDING
+        tracking_model.message = (
+            f"Pedido {associated_order} desassociado pelo usuário. "
+            "Selecione manualmente o pedido correto."
+        )
+        tracking_model.xml_import.status = XMLStatus.PENDENTE
+        session.add(tracking_model)
+        session.add(tracking_model.xml_import)
+        await session.commit()
+        logger.info(
+            f"Pedido {associated_order} desassociado da nota "
+            f"{tracking_model.id}; vínculo removido somente no banco local"
+        )
+        return {
+            "success": True,
+            "message": f"Pedido {associated_order} desassociado da nota",
         }
 
     await session.commit()

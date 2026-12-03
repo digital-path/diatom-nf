@@ -1215,6 +1215,7 @@ async def test_manual_selection_enqueues_validation_after_supplier_check(
 
     assert response["success"] is True
     assert tracking.status == FiscalDocumentStatus.ORDER_READY
+    assert tracking.automatic_order_match_blocked is True
     assert saved_orders[0]["purchase_order_data"] == "PO001"
     assert len(created_events) == 1
     assert created_events[0].event_type == "validate_selected_purchase_order"

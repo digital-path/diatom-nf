@@ -642,7 +642,7 @@ function renderAction(validationResult) {
   //   '</div>';
 }
 
-function renderUserActions(validationResult) {
+function renderUserActions(validationResult, canUnlinkOrder) {
   var container = document.getElementById('userActionsButtons');
   var buttonsHtml = '';
 
@@ -741,6 +741,14 @@ function renderUserActions(validationResult) {
         '</button>';
   }
 
+  if (canUnlinkOrder) {
+    buttonsHtml +=
+      '<button class="action-btn unlink" data-action="unlink_order" data-requires-confirm="true">' +
+      '<i class="fas fa-link-slash"></i>' +
+      'Desassociar pedido' +
+      '</button>';
+  }
+
   container.innerHTML = buttonsHtml;
 
   // Adicionar event listeners aos botões
@@ -818,7 +826,8 @@ function loadValidationData(data) {
     erp: data.erp,
     found: data.found,
     validationResult: validationResult,
-    status: currentStatus
+    status: currentStatus,
+    canUnlinkOrder: data.can_unlink_order === true
   };
 
   // Renderizar componentes
@@ -837,7 +846,7 @@ function loadValidationData(data) {
   } else {
     // Mostrar seção "Ação Requerida" para status que requerem intervenção
     userActionsSection.classList.remove('hidden');
-    renderUserActions(validationResult);
+    renderUserActions(validationResult, currentValidationData.canUnlinkOrder);
   }
 
   // Mostrar conteúdo
@@ -1118,6 +1127,20 @@ function orderItemLineTotal(item, isX3) {
   return { value: quantity * unitPrice, calculated: Boolean(isX3) };
 }
 
+/**
+ * Verifica se existe ao menos uma linha do lado oposto com os mesmos dados
+ * numéricos objetivos.
+ *
+ * Este indicador é apenas visual. Ele não escolhe, reserva ou confirma a
+ * associação XML × X3; essa decisão pertence ao assigner global do backend.
+ * Quantidade, preço, total e unidade compatível são avaliados. Código e CFOP
+ * não são critérios obrigatórios.
+ *
+ * @param {Object} item Linha XML ou X3 que será avaliada.
+ * @param {Array<Object>} oppositeItems Linhas do lado oposto.
+ * @param {string} source Indica se o item atual vem de "xml" ou "x3".
+ * @returns {boolean} Verdadeiro quando existe um par numericamente compatível.
+ */
 function objectiveMatchExists(item, oppositeItems, source) {
   var quantity = toNumber(item.quantidade);
   var unitPrice = toNumber(source === 'xml' ? item.valorUnitario : item.valor_unitario);
@@ -1139,6 +1162,19 @@ function objectiveMatchExists(item, oppositeItems, source) {
   });
 }
 
+/**
+ * Classifica visualmente um campo numérico em relação às linhas opostas.
+ *
+ * Args:
+ *   value: Valor do campo atual.
+ *   oppositeItems: Linhas disponíveis para comparação.
+ *   field: Campo comparado: "quantity", "price", "total" ou "unit".
+ *   normalizer: Função opcional usada para normalizar unidades.
+ *
+ * Returns:
+ *   boolean|null: Verdadeiro/falso para existência de par, ou nulo quando o
+ *   valor atual está ausente.
+ */
 function hasNumericPeer(value, oppositeItems, field, normalizer) {
   var current = normalizer ? normalizer(value) : toNumber(value);
   if (current === null) return null;
@@ -1431,6 +1467,24 @@ function getModalConfig(action) {
           : escapeHtml(formatCurrency(Number(pendingManualOrder.valor_total)))) +
         '</span>' +
         '</div>'
+    },
+    unlink_order: {
+      type: 'warning',
+      title: 'Desassociar Pedido',
+      message: (
+        'O vínculo local será removido e a nota voltará para seleção manual. ' +
+        'O pedido não será alterado ou excluído no Sage X3.'
+      ),
+      confirmType: 'warning',
+      details:
+        '<div class="detail-row">' +
+        '<span class="detail-label">Nota Fiscal</span>' +
+        '<span class="detail-value">' + escapeHtml(data?.xml?.numero || 'N/A') + '</span>' +
+        '</div>' +
+        '<div class="detail-row">' +
+        '<span class="detail-label">Pedido que será desassociado</span>' +
+        '<span class="detail-value">' + escapeHtml(data?.erp?.numero || 'N/A') + '</span>' +
+        '</div>'
     }
   };
 
@@ -1518,7 +1572,8 @@ function mapTipoAcao(action) {
     create_order: 'criacao_pedido',
     request_review: 'revisao',
     negotiate: 'negociacao',
-    search_manual: 'vinculacao_manual'
+    search_manual: 'vinculacao_manual',
+    unlink_order: 'desassociacao_pedido'
   };
 
   return map[action] || 'acao_generica';
@@ -1548,7 +1603,8 @@ function executeAction(action, observation) {
     create_order: { title: 'Pedido Criado', msg: 'Novo pedido criado no ERP.' },
     request_review: { title: 'Revisão Solicitada', msg: 'Solicitação de revisão enviada.' },
     negotiate: { title: 'Negociação Solicitada', msg: 'Solicitação de negociação enviada.' },
-    search_manual: { title: 'Pedido Vinculado', msg: 'Pedido vinculado manualmente com sucesso.' }
+    search_manual: { title: 'Pedido Vinculado', msg: 'Pedido vinculado manualmente com sucesso.' },
+    unlink_order: { title: 'Pedido Desassociado', msg: 'A nota voltou para seleção manual de pedido.' }
   };
 
   sendAction(action, payload)
@@ -1564,6 +1620,12 @@ function executeAction(action, observation) {
       // Callback opcional
       if (typeof window.onValidationAction === 'function') {
         window.onValidationAction(payload);
+      }
+
+      if (action === 'unlink_order') {
+        setTimeout(function () {
+          initValidation(currentXmlId);
+        }, 600);
       }
     })
     .catch(function (error) {

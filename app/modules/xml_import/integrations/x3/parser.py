@@ -24,6 +24,19 @@ class Pedidos(BaseModel):
 def parser_x3_to_bpsnum(
     payload: dict[str, list[dict[str, str]]],
 ) -> list[dict[str, str | None]] | None:
+    """
+    Converte recursos ``YVSPYT2`` em resumos de pedidos.
+
+    Args:
+        payload: Resposta JSON da listagem de pedidos do fornecedor.
+
+    Returns:
+        list[Pedidos] | None: Pedidos ordenados por número decrescente.
+
+    Observações:
+        O valor total usado pela associação vem de ``TTNFE`` e é convertido para
+        ``Decimal`` pelo schema ``Pedidos``.
+    """
     data: list[dict[str, str]] | None = payload.get("$resources")
     if not data:
         return None
@@ -42,6 +55,15 @@ def parser_x3_to_bpsnum(
 
 
 def parser_next_cursor(payload: dict) -> str | None:
+    """
+    Extrai o cursor da próxima página da resposta X3.
+
+    Args:
+        payload: Resposta JSON contendo ``$links.$next.$url``.
+
+    Returns:
+        str | None: Parâmetro ``key`` da próxima URL ou ``None`` no fim.
+    """
     links = payload.get("$links") or {}
     next_link = links.get("$next") or {}
     next_url = next_link.get("$url")
@@ -52,6 +74,15 @@ def parser_next_cursor(payload: dict) -> str | None:
 
 
 def parser_total_results(payload: dict) -> int | None:
+    """
+    Extrai o total de resultados informado pelo X3.
+
+    Args:
+        payload: Resposta JSON da consulta.
+
+    Returns:
+        int | None: Total convertido ou ``None`` quando ausente/inválido.
+    """
     total = payload.get("$totalResults")
     try:
         return int(total) if total is not None else None
@@ -62,6 +93,21 @@ def parser_total_results(payload: dict) -> int | None:
 def parser_x3_to_product(
     payload: dict[str, list[dict[str, str]]],
 ) -> list["MatchExtra"] | None:
+    """
+    Converte recursos ``YVSPYT5`` em linhas comparáveis do pedido.
+
+    Args:
+        payload: Resposta JSON com as linhas do pedido.
+
+    Returns:
+        list[MatchExtra] | None: Linhas com código, quantidade, preço, unidade,
+        CFOP e fornecedor.
+
+    Observações:
+        O código do produto é preservado, mas a associação XML × pedido não usa
+        esse campo isoladamente, pois várias linhas podem repetir o mesmo
+        código.
+    """
     from app.workers.schemas.match import MatchExtra
 
     data: list[dict[str, str]] | None = payload.get("$resources")

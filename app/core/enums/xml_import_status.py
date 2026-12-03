@@ -48,11 +48,13 @@ class TipoAcao(StrEnum):
     REQUEST_REVIEW = "request_review"
     NEGOTIATE = "negotiate"
     SEARCH_MANUAL = "search_manual"
+    UNLINK_ORDER = "unlink_order"
 
 
 PIPELINE_TO_FRONT = {
     "RECEIVED": FrontStatus.PENDENTE,
     "PARSED": FrontStatus.PROCESSANDO,
+    "ORDER_SEARCHING": FrontStatus.PROCESSANDO,
     "ORDER_FOUND": FrontStatus.PROCESSANDO,
     "ORDER_NOT_FOUND": FrontStatus.DIVERGENTE,
     "ORDER_SELECTION_PENDING": FrontStatus.PENDENTE,

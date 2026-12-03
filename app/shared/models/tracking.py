@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import DateTime, Integer, func
+from sqlalchemy import Boolean, DateTime, Integer, false, func
 from sqlalchemy import Enum as SAEnum
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -51,6 +51,17 @@ class DocumentTrackingModel(Base):
         index=True,
         comment="Status atual do processamento",
         default=FiscalDocumentStatus.RECEIVED,
+    )
+
+    automatic_order_match_blocked: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=false(),
+        comment=(
+            "Impede que o processamento automático associe novamente um "
+            "pedido após desassociação ou seleção manual"
+        ),
     )
 
     created_at: Mapped[datetime] = mapped_column(

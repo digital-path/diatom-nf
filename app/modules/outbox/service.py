@@ -34,6 +34,16 @@ class OutBoxService:
     async def count_by_group_key(self, group_key: str) -> int:
         return await self.repository.count_by_group_key(group_key=group_key)
 
+    async def list_active_by_tracking(
+        self,
+        tracking_id: int,
+        event_types: set[str],
+    ) -> list[OutBoxEventModel]:
+        return await self.repository.list_active_by_tracking(
+            tracking_id=tracking_id,
+            event_types=event_types,
+        )
+
     async def mark_processed(self, event: OutBoxEventModel) -> OutboxEventRead:
         return await self.repository.mark_processed(event)
 
@@ -48,4 +58,5 @@ class OutBoxService:
     async def abandon_event(
         self, event: OutBoxEventModel, error: str | None = None
     ) -> OutboxEventRead:
-        return await self.repository.abandon_event(event, error=error)
+        result = await self.repository.abandon_event(event, error=error)
+        return OutboxEventRead.model_validate(result)

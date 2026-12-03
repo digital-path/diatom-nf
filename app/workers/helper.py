@@ -23,6 +23,23 @@ limiter = AsyncLimiter(5, 1)  # 5 execuções por segundo
 async def fetch_products(
     item: XMLImportItems, purchase_order_service: PurchaseOrderService
 ) -> ProductCreate | None:
+    """
+    Busca no X3 o produto correspondente ao código de material da nota.
+
+    Args:
+        item: Item da NF-e que fornece código de produto, quantidade e ID local.
+        purchase_order_service: Serviço usado para consultar produtos no X3.
+
+    Returns:
+        ProductCreate | None: Primeiro produto encontrado ou ``None``.
+
+    Efeitos colaterais:
+        Executa consulta HTTP por meio do serviço de pedidos.
+
+    Observações:
+        Falhas de consulta são registradas e convertidas em ``None`` para que o
+        chamador possa tentar criar o produto.
+    """
     try:
         product = await purchase_order_service.fetch_products(item.product_code)
         if product:
@@ -43,6 +60,22 @@ async def fetch_products(
 async def create_product(
     item: XMLImportItems, purchase_order_service: PurchaseOrderService
 ) -> ProductCreate | None:
+    """
+    Cria no X3 o produto ausente informado pela nota.
+
+    Args:
+        item: Item da nota com descrição, quantidade, unidade e NCM.
+        purchase_order_service: Serviço que executa o cadastro.
+
+    Returns:
+        ProductCreate | None: Produto criado com código X3.
+
+    Raises:
+        Exception: Repropaga falhas de criação após registrar o erro.
+
+    Efeitos colaterais:
+        Cria produto no ERP.
+    """
     product_row = ProductRow(
         name=item.product_description,
         quantity=item.quantity,
@@ -64,6 +97,22 @@ def mount_match_extra(
     linha: int = None,
     extra: MatchExtra = None,
 ):
+    """
+    Monta a linha X3 associada a um item da nota.
+
+    Args:
+        product: Produto existente ou recém-criado no X3.
+        item: Item da NF-e com preço e quantidade.
+        linha: Linha provisória usada durante atualização de pedido.
+        extra: Dados fiscais auxiliares herdados do processamento.
+
+    Returns:
+        MatchExtra: Objeto usado para persistir a associação local.
+
+    Observações:
+        Quantidade e preço usados na associação vêm do item XML; nome e código
+        vêm do produto cadastrado no X3.
+    """
     return MatchExtra(
         nome=product.name,
         item_referencia=product.code,
@@ -82,6 +131,28 @@ async def process_item(
     linha: int = None,
     save: bool = True,
 ) -> ItemMatchResult:
+    """
+    Garante o produto no X3 e persiste a associação de um item da nota.
+
+    Args:
+        item: Item da NF-e a processar.
+        purchase_order_service: Serviço de consulta e criação de produtos.
+        match_result_service: Serviço que salva o vínculo local.
+        extra: Dados fiscais auxiliares.
+        linha: Linha provisória usada em atualização de pedido.
+        save: Mantido por compatibilidade; o fluxo atual sempre persiste.
+
+    Returns:
+        ItemMatchResult: Registro persistido da associação.
+
+    Efeitos colaterais:
+        Pode consultar/criar produto no X3 e gravar no banco local.
+        O limitador compartilhado restringe a cinco operações por segundo.
+
+    Observações:
+        Erros são registrados e o retorno pode ser ``None`` em falha, apesar da
+        anotação legada.
+    """
     async with limiter:
         try:
             product = await fetch_products(item, purchase_order_service)
@@ -100,6 +171,19 @@ async def process_item(
 
 
 def generic_item(items: list[MatchExtra]) -> MatchExtra | None:
+    """
+    Localiza linhas historicamente tratadas como produtos genéricos.
+
+    Args:
+        items: Linhas do pedido.
+
+    Returns:
+        MatchExtra | None: Primeira linha cujo código pertence à lista legada.
+
+    Observações:
+        A substituição atual de pedidos compara todas as linhas antigas e não
+        depende exclusivamente desta lista.
+    """
     GENERICOS = ["78001", "99045", "85001"]
 
     for item in items:
@@ -109,12 +193,35 @@ def generic_item(items: list[MatchExtra]) -> MatchExtra | None:
 
 
 def _line_decimal(value) -> Decimal | None:
+    """
+    Normaliza valores usados na assinatura de uma linha do pedido.
+
+    Args:
+        value: Quantidade ou preço em qualquer representação numérica.
+
+    Returns:
+        Decimal | None: Valor com quatro casas ou ``None`` quando ausente.
+    """
     if value in (None, ""):
         return None
     return Decimal(str(value)).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
 
 
 def order_line_signature(item) -> tuple[str, Decimal | None, Decimal | None] | None:
+    """
+    Cria a assinatura usada para reconhecer uma linha do pedido.
+
+    Args:
+        item: Linha com código, quantidade e preço unitário.
+
+    Returns:
+        tuple | None: Código, quantidade e preço normalizados; ``None`` quando
+        não existe código.
+
+    Observações:
+        A assinatura inclui preço justamente para distinguir linhas de mesmo
+        código e quantidade, como no cenário de materiais repetidos.
+    """
     item_reference = getattr(item, "item_referencia", None)
     if not item_reference:
         return None
@@ -129,7 +236,21 @@ def reconcile_order_lines(
     expected_items: list,
     current_lines: list[MatchExtra],
 ) -> tuple[dict[int, int], list[MatchExtra]]:
-    """Associa, sem reutilizar linhas, os itens esperados às linhas atuais."""
+    """
+    Reconcilia itens esperados com linhas atuais sem reutilizar candidatos.
+
+    Args:
+        expected_items: Itens que devem existir após a atualização.
+        current_lines: Linhas consultadas atualmente no X3.
+
+    Returns:
+        tuple: Mapa ``expected_index -> current_index`` e linhas não
+        consumidas.
+
+    Observações:
+        É usado na atualização de pedidos para tornar a operação repetível. Cada
+        linha atual só pode ser consumida uma vez.
+    """
     unmatched = list(enumerate(current_lines))
     assignments: dict[int, int] = {}
 
@@ -148,6 +269,19 @@ def reconcile_order_lines(
 
 
 def order_lines_total(items: list[MatchExtra]) -> Decimal:
+    """
+    Soma os valores das linhas do pedido em centavos.
+
+    Args:
+        items: Linhas com quantidade e preço unitário.
+
+    Returns:
+        Decimal: Total com duas casas; linhas sem dados completos são ignoradas.
+
+    Observações:
+        O total de cada linha é arredondado antes da soma para refletir valores
+        financeiros individuais.
+    """
     total = Decimal(0)
     for item in items:
         quantity = _line_decimal(getattr(item, "quantidade", None))
@@ -164,6 +298,22 @@ def order_lines_total(items: list[MatchExtra]) -> Decimal:
 def find_best_xml_item(
     result: MatchExtra, items: list[XMLImportItems], matcher: XMLMatcher
 ):
+    """
+    Encontra um único item XML para uma linha isolada do pedido.
+
+    Args:
+        result: Linha do X3.
+        items: Candidatos da nota fiscal.
+        matcher: Matcher que executa a atribuição global.
+
+    Returns:
+        XMLImportItems | None: Item inequívoco ou ``None`` em ausência ou
+        ambiguidade.
+
+    Observações:
+        A atribuição é feita globalmente sobre todos os candidatos mesmo quando
+        apenas uma linha do pedido é consultada.
+    """
     assignment = matcher.assign_items(items, [result])
     if assignment["ambiguous"] or not assignment["assignments"]:
         return None
@@ -179,7 +329,21 @@ def match_xml_items_to_order(
     items: list[XMLImportItems],
     matcher: XMLMatcher,
 ) -> tuple[dict[int, XMLImportItems], list[dict]]:
-    """Associate all invoice lines to order lines in one global assignment."""
+    """
+    Associa todas as linhas do XML às linhas do pedido em uma única operação.
+
+    Args:
+        results: Linhas do pedido, preferencialmente ordenadas por ``linha``.
+        items: Itens da nota fiscal.
+        matcher: Matcher que resolve a matriz global e ambiguidades.
+
+    Returns:
+        tuple: Mapa ``order_index -> XMLImportItems`` e lista de problemas.
+
+    Observações:
+        O mapa usa o índice da lista de resultados recebida. O chamador deve
+        ordenar ``results`` antes e percorrer a mesma ordem.
+    """
     assignment = matcher.assign_items(items, results)
     assignments = {
         match["order_index"]: items[match["xml_index"]]

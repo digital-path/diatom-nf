@@ -107,3 +107,6 @@ class PurchaseOrderService(BaseService):
 
     async def update_lines(self, tracking_id: int, lines: Mapping[str, str | None]):
         return await self.repo.update_lines(tracking_id, lines)
+
+    async def delete_by_tracking_id(self, tracking_id: int) -> int:
+        return await self.repo.delete_by_tracking_id(tracking_id)

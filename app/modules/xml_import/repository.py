@@ -13,6 +13,19 @@ from app.shared.repositories.repository import BaseRepository
 
 
 def parser_linha_value(linha: str) -> int:
+    """
+    Converte o número de linha retornado pelo X3 para o formato local.
+
+    Args:
+        linha: Valor de ``POPLIN`` recebido do X3.
+
+    Returns:
+        int: Linha normalizada; valores acima de 999 são divididos por 1000.
+
+    Observações:
+        O X3 usa linhas como 1000, 2000 e 3000, enquanto o banco local guarda
+        1, 2 e 3. A conversão inversa é feita ao montar a recepção.
+    """
     if not linha:
         return None
     if int(linha) > 999:
@@ -26,6 +39,12 @@ if TYPE_CHECKING:
 
 class XMLImportRepository(BaseRepository[XMLImportModel]):
     def __init__(self, session):
+        """
+        Inicializa o repositório de notas fiscais.
+
+        Args:
+            session: Sessão assíncrona do banco.
+        """
         super().__init__(session, XMLImportModel)
 
     async def get_by_chave_nfe(self, chave_nfe: str) -> XMLImportModel | None:
@@ -73,6 +92,19 @@ class XMLImportRepository(BaseRepository[XMLImportModel]):
         return result.scalars().first()
 
     async def find_outbox_by_id(self, id: int) -> XMLImportModel | None:
+        """
+        Carrega uma nota pelo ID usado no evento Outbox.
+
+        Args:
+            id: ID do agregado da nota.
+
+        Returns:
+            XMLImportModel | None: Nota com itens carregados antecipadamente.
+
+        Observações:
+            O carregamento dos itens é essencial para o matcher não executar
+            lazy-load fora de contexto assíncrono.
+        """
         stmt = (
             select(XMLImportModel)
             .where(XMLImportModel.id == id)
@@ -141,11 +173,34 @@ class XMLImportRepository(BaseRepository[XMLImportModel]):
 
 class MatchResultRepository(BaseRepository[ItemMatchResult]):
     def __init__(self, session):
+        """
+        Inicializa o repositório de associações item XML × linha X3.
+
+        Args:
+            session: Sessão assíncrona do banco.
+        """
         super().__init__(session, ItemMatchResult)
 
     async def save_match_result(
         self, item_id: int, data: "MatchExtra"
     ) -> ItemMatchResult:
+        """
+        Persiste a linha X3 associada a um item da nota.
+
+        Args:
+            item_id: ID do item XML.
+            data: Linha do X3 selecionada pelo matcher.
+
+        Returns:
+            ItemMatchResult: Registro existente ou recém-criado.
+
+        Efeitos colaterais:
+            Pode inserir um registro na sessão.
+
+        Observações:
+            A busca considera o item e o código de referência para manter o
+            reprocessamento idempotente.
+        """
         # verifica se já existe um registro para esse item_id
 
         stmt = (
@@ -179,6 +234,21 @@ class MatchResultRepository(BaseRepository[ItemMatchResult]):
         pohnum: str,
         itmref: str,
     ):
+        """
+        Localiza a associação local pelo pedido e código de produto.
+
+        Args:
+            pohnum: Número do pedido.
+            itmref: Código de referência do produto no X3.
+
+        Returns:
+            ItemMatchResult | None: Associação encontrada.
+
+        Observações:
+            Esta consulta é usada por fluxos legados de atualização. Quando
+            vários itens do mesmo pedido repetem o código, o chamador deve
+            preferir ``update_line_for_item`` para evitar ambiguidade.
+        """
         stmt = (
             select(ItemMatchResult)
             .join(ItemMatchResult.item)
@@ -222,6 +292,23 @@ class MatchResultRepository(BaseRepository[ItemMatchResult]):
         return item
 
     async def update_line_for_item(self, item_id: int, linha: int) -> None:
+        """
+        Atualiza a linha X3 de um item XML pelo ID local.
+
+        Args:
+            item_id: ID único do item da nota.
+            linha: Número ``POPLIN`` confirmado no pedido.
+
+        Efeitos colaterais:
+            Altera o registro e executa flush.
+
+        Raises:
+            ValueError: Quando a associação local do item não existe.
+
+        Observações:
+            Diferentemente da busca por código, este método não é ambíguo quando
+            várias linhas do pedido usam o mesmo ``ITMREF``.
+        """
         stmt = select(ItemMatchResult).where(ItemMatchResult.item_id == item_id)
         with self.session.no_autoflush:
             result = await self.session.execute(stmt)

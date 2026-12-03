@@ -1161,6 +1161,15 @@ body {
   background: #dc2626;
 }
 
+.action-btn.unlink {
+  background: #7f1d1d;
+  color: #fff;
+}
+
+.action-btn.unlink:hover {
+  background: #991b1b;
+}
+
 .action-btn.pending {
   background: var(--color-warning);
   color: white;

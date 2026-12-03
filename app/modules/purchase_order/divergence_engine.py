@@ -29,6 +29,22 @@ class RuleResult:
 
 class DivergenceEngine:
     def evaluate_valor(self, result: MatchExtra, item) -> RuleResult:
+        """
+        Compara o valor unitário do pedido com o valor unitário da nota.
+
+        Args:
+            result: Linha associada do pedido X3.
+            item: Item associado da NF-e.
+
+        Returns:
+            RuleResult: Igualdade, entrega parcial ou valor maior, com
+            severidade e status para o fluxo fiscal.
+
+        Observações:
+            A comparação usa ``Decimal`` e duas casas decimais. Ela ocorre após
+            a associação global do item, portanto não altera qual par foi
+            escolhido.
+        """
         valor_result = Decimal(str(result.valor_unitario))
         valor_item = Decimal(str(item.unit_price))
         
@@ -74,6 +90,21 @@ class DivergenceEngine:
         )
 
     def evaluate_quantidade(self, result: MatchExtra, item) -> RuleResult:
+        """
+        Compara a quantidade do pedido com a quantidade da nota.
+
+        Args:
+            result: Linha associada do pedido X3.
+            item: Item associado da NF-e.
+
+        Returns:
+            RuleResult: Igualdade, entrega parcial ou quantidade maior, com
+            severidade e status fiscal.
+
+        Observações:
+            Quantidades são comparadas como ``Decimal`` com três casas. Assim,
+            a análise de entrega parcial não interfere na seleção global do par.
+        """
         qtd_result = Decimal(result.quantidade)
         qtd_item = Decimal(item.quantity)
         

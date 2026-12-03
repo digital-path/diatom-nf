@@ -45,6 +45,8 @@ async function fetchXmls() {
       chave: xml.chave,
       pedidoErp: xml.pedido_erp,
       pedidoEncontrado: xml.pedido_encontrado,
+      pedidoStatus: xml.pedido_status,
+      pedidoStatusLabel: xml.pedido_status_label,
       pedidoCriado: xml.pedido_criado,
       fornecedor: xml.fornecedor,
       cnpj: xml.cnpj,
@@ -143,14 +145,19 @@ function getStatusConfig(status) {
 }
 
 function getStatusPrincipalConfig(xml) {
-  // Status baseado em pedido_criado
-  if (xml.pedidoCriado === true) {
-    return { label: 'Criado', icon: 'fa-plus-circle', class: 'criado' };
-  } else if (xml.pedidoEncontrado === true) {
-    return { label: 'Encontrado', icon: 'fa-search', class: 'encontrado' };
-  } else {
-    return { label: 'Criado', icon: 'fa-plus-circle', class: 'criado' };
-  }
+  const configs = {
+    aguardando_pesquisa: { icon: 'fa-hourglass-half', class: 'aguardando_pesquisa' },
+    pesquisando: { icon: 'fa-spinner fa-spin', class: 'pesquisando' },
+    nao_encontrado: { icon: 'fa-search-minus', class: 'nao_encontrado' },
+    selecao_manual: { icon: 'fa-hand-pointer', class: 'selecao_manual' },
+    encontrado: { icon: 'fa-search', class: 'encontrado' }
+  };
+  const visual = configs[xml.pedidoStatus] || configs.aguardando_pesquisa;
+  return {
+    label: xml.pedidoStatusLabel || 'Aguardando pesquisa',
+    icon: visual.icon,
+    class: visual.class
+  };
 }
 
 // ==========================================
@@ -182,6 +189,8 @@ function renderTable() {
   tbody.innerHTML = pageData.map(xml => {
     const statusConfig = getStatusConfig(xml.status);
     const statusPrincipal = getStatusPrincipalConfig(xml);
+    const orderStatusClass = `pedido-status-${xml.pedidoStatus || 'aguardando_pesquisa'}`;
+    const orderLabel = xml.pedidoErp || xml.pedidoStatusLabel || 'Aguardando pesquisa';
     return `
       <tr onclick="openXmlDetails(${xml.id})" data-id="${xml.id}">
         <td>
@@ -206,8 +215,8 @@ function renderTable() {
           <span class="chave-cell" title="${xml.chave}">${formatChave(xml.chave)}</span>
         </td>
         <td>
-          <span class="pedido-cell ${!xml.pedidoEncontrado ? 'not-found' : ''}">
-            ${xml.pedidoErp || 'Nao encontrado'}
+          <span class="pedido-cell ${orderStatusClass}">
+            ${orderLabel}
           </span>
         </td>
         <td>
@@ -234,6 +243,8 @@ function renderTable() {
   cardsContainer.innerHTML = pageData.map(xml => {
     const statusConfig = getStatusConfig(xml.status);
     const statusPrincipal = getStatusPrincipalConfig(xml);
+    const orderStatusClass = `pedido-status-${xml.pedidoStatus || 'aguardando_pesquisa'}`;
+    const orderLabel = xml.pedidoErp || xml.pedidoStatusLabel || 'Aguardando pesquisa';
     return `
       <div class="xml-card" onclick="openXmlDetails(${xml.id})" data-id="${xml.id}">
         <div class="xml-card-header">
@@ -255,7 +266,7 @@ function renderTable() {
         <div class="xml-card-body">
           <div class="xml-card-item">
             <span class="xml-card-label">Pedido ERP</span>
-            <span class="xml-card-value ${!xml.pedidoEncontrado ? 'not-found' : ''}">${xml.pedidoErp || 'Nao encontrado'}</span>
+            <span class="xml-card-value ${orderStatusClass}">${orderLabel}</span>
           </div>
           <div class="xml-card-item">
             <span class="xml-card-label">Valor Total</span>
@@ -346,7 +357,8 @@ function applyFilters() {
       xml.numero.toLowerCase().includes(search) ||
       xml.chave.toLowerCase().includes(search) ||
       xml.fornecedor.toLowerCase().includes(search) ||
-      (xml.pedidoErp && xml.pedidoErp.toLowerCase().includes(search));
+      (xml.pedidoErp && xml.pedidoErp.toLowerCase().includes(search)) ||
+      (xml.pedidoStatusLabel && xml.pedidoStatusLabel.toLowerCase().includes(search));
 
     // Filtro de status
     const matchStatus = !status || xml.status === status;

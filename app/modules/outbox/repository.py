@@ -89,6 +89,29 @@ class OutBoxEventRepository:
         result = await self.session.execute(stmt)
         return result.scalar_one()
 
+    async def list_active_by_tracking(
+        self,
+        tracking_id: int,
+        event_types: set[str],
+    ) -> list[OutBoxEventModel]:
+        stmt = (
+            select(OutBoxEventModel)
+            .where(OutBoxEventModel.tracking_id == tracking_id)
+            .where(OutBoxEventModel.event_type.in_(event_types))
+            .where(
+                OutBoxEventModel.status.in_(
+                    (
+                        OutboxStatus.PENDING,
+                        OutboxStatus.ENQUEUED,
+                        OutboxStatus.PROCESSING,
+                    )
+                )
+            )
+            .order_by(OutBoxEventModel.created_at)
+        )
+        result = await self.session.execute(stmt)
+        return list(result.scalars().all())
+
     async def mark_processed(self, event: OutBoxEventModel) -> None:
         now = default_utc_now()
         event.status = OutboxStatus.PROCESSED
@@ -114,6 +137,19 @@ class OutBoxEventRepository:
         event.locked_at = None
 
         self.session.add(event)
+
+    async def abandon_event(
+        self,
+        event: OutBoxEventModel,
+        error: str | None = None,
+    ) -> OutBoxEventModel:
+        event.status = OutboxStatus.ABANDONED
+        event.error_message = error
+        event.next_retry_at = None
+        event.locked_by = None
+        event.locked_at = None
+        self.session.add(event)
+        return event
 
     async def reclaim_stuck_enqueued(
         self, older_than_seconds: int = OLDER_THAN_SECONDS

@@ -1,4 +1,4 @@
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -65,3 +65,11 @@ class PurchaseOrderRepository(BaseRepository[PurchaseOrderModel]):
                 total_atualizados += result.rowcount
         logger.info(f"Total de linhas atualizadas: {total_atualizados}")
         return total_atualizados
+
+    async def delete_by_tracking_id(self, tracking_id: int) -> int:
+        stmt = delete(PurchaseOrderModel).where(
+            PurchaseOrderModel.tracking_id == tracking_id
+        )
+        result = await self.session.execute(stmt)
+        await self.session.flush()
+        return result.rowcount or 0

@@ -11,6 +11,7 @@ from app.modules.tracking.schemas.domain import (
     XMLItemSchema,
     XMLSchema,
 )
+from app.modules.tracking.service import can_unlink_purchase_order
 
 
 def _format_date(dt):
@@ -156,6 +157,7 @@ def map_validacao_response(tracking) -> ValidacaoResponseSchema:
 
     xml = map_xml(tracking)
     erp = map_erp(tracking)
+    can_unlink_order = can_unlink_purchase_order(tracking)
 
     if tracking.status == FiscalDocumentStatus.ORDER_SELECTION_PENDING:
         return ValidacaoResponseSchema(
@@ -167,6 +169,7 @@ def map_validacao_response(tracking) -> ValidacaoResponseSchema:
                 count=0,
                 severity="warning",
             ),
+            can_unlink_order=can_unlink_order,
         )
 
     # 🚨 1. pedido não encontrado
@@ -180,6 +183,7 @@ def map_validacao_response(tracking) -> ValidacaoResponseSchema:
                 count=0,
                 severity="info",
             ),
+            can_unlink_order=can_unlink_order,
         )
 
     status_counter = Counter()
@@ -199,6 +203,7 @@ def map_validacao_response(tracking) -> ValidacaoResponseSchema:
                 count=0,
                 severity="info",
             ),
+            can_unlink_order=can_unlink_order,
         )
 
     # 🚨 3. traduz para tipos do front
@@ -233,4 +238,5 @@ def map_validacao_response(tracking) -> ValidacaoResponseSchema:
             count=count,
             severity=severity_map[main_type],
         ),
+        can_unlink_order=can_unlink_order,
     )

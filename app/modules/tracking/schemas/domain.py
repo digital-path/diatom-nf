@@ -59,3 +59,4 @@ class ValidacaoResponseSchema(BaseModel):
     erp: ERPSchema
     found: bool
     validationResult: ValidationResultSchema
+    can_unlink_order: bool = False

@@ -47,4 +47,11 @@ JOB_REGISTRY: dict[OutboxEventType, JobConfig] = {
         retry=Retry(max=2, interval=[30, 120]),
         timeout=900,
     ),
+    OutboxEventType.VALIDATE_SELECTED_PURCHASE_ORDER: JobConfig(
+        # Sem este registro o poller classifica o evento de seleção manual como
+        # desconhecido e a associação global dos itens nunca é executada.
+        fn=JOBS[OutboxEventType.VALIDATE_SELECTED_PURCHASE_ORDER],
+        retry=Retry(max=2, interval=[30, 120]),
+        timeout=900,
+    ),
 }

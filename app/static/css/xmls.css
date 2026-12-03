@@ -470,6 +470,17 @@ body {
   color: #7c3aed;
 }
 
+.status-badge.aguardando_pesquisa,
+.status-badge.pesquisando {
+  background: var(--color-info-bg);
+  color: var(--color-info);
+}
+
+.status-badge.selecao_manual {
+  background: var(--color-pending-bg);
+  color: var(--color-pending);
+}
+
 .status-badge.nao_encontrado {
   background: var(--color-error-bg);
   color: #dc2626;
@@ -512,9 +523,23 @@ body {
   font-weight: 500;
 }
 
-.pedido-cell.not-found {
+.pedido-cell.pedido-status-nao_encontrado {
   color: var(--color-error);
   font-style: italic;
+}
+
+.pedido-cell.pedido-status-aguardando_pesquisa,
+.pedido-cell.pedido-status-pesquisando {
+  color: var(--color-info);
+}
+
+.pedido-cell.pedido-status-selecao_manual {
+  color: var(--color-pending);
+  font-weight: 600;
+}
+
+.pedido-cell.pedido-status-encontrado {
+  color: var(--color-found);
 }
 
 /* Fornecedor Cell */
@@ -651,9 +676,23 @@ body {
   color: var(--color-primary);
 }
 
-.xml-card-value.not-found {
+.xml-card-value.pedido-status-nao_encontrado {
   color: var(--color-error);
   font-style: italic;
+}
+
+.xml-card-value.pedido-status-aguardando_pesquisa,
+.xml-card-value.pedido-status-pesquisando {
+  color: var(--color-info);
+}
+
+.xml-card-value.pedido-status-selecao_manual {
+  color: var(--color-pending);
+  font-weight: 600;
+}
+
+.xml-card-value.pedido-status-encontrado {
+  color: var(--color-found);
 }
 
 .xml-card-chave {

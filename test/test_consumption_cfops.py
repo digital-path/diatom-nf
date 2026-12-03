@@ -194,182 +194,179 @@ def normalized_order(xml_items, number="PO001", value="1500.00"):
     }
 
 
-@pytest.mark.anyio
-@pytest.mark.parametrize("cfop", ["1556", "2556"])
-async def test_consumption_rule_matches_exact_total_without_item_validation(
-    monkeypatch, cfop
+def normalized_order_for_cfops(
+    order,
+    cfops,
+    *,
+    value="1500.00",
+    supplier="FOR001",
 ):
-    matcher = XMLMatcher(client=None, consumption_cfops=["1556", "2556"])
-
-    async def must_not_load_order_items(order):
-        raise AssertionError("Itens do pedido não devem ser consultados")
-
-    monkeypatch.setattr(matcher, "_normalizar_pedido", must_not_load_order_items)
-
-    result = await matcher.match(
-        make_xml(consumption_items(cfop)),
-        [make_order()],
-    )
-
-    assert result["tipo"] == TipoPedido.UNICO
-    assert result["modo_associacao"] == TipoAssociacao.USO_CONSUMO
-    assert result["motivo"] == "MATCH_USO_CONSUMO_VALOR_EXATO"
-    assert result["pedido"].pedido == "PO001"
+    return {
+        "fornecedor": supplier,
+        "valor": Decimal(str(value)),
+        "data": datetime(2026, 12, 1, tzinfo=timezone.utc),
+        "itens": [
+            {
+                "item_id": index,
+                "descricao": f"ITEM PEDIDO {index}",
+                "quantidade": Decimal(1),
+                "preco_unitario": Decimal(str(value)),
+                "valor_total": Decimal(str(value)),
+                "unidade": "UN",
+                "linha": index * 1000,
+                "cfop": cfop,
+            }
+            for index, cfop in enumerate(cfops, start=1)
+        ],
+        "raw": order,
+    }
 
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("cfop", ["1556", "2556", "1407"])
-async def test_real_nfe_extraction_reaches_consumption_match(monkeypatch, cfop):
-    xml, schema = make_real_nfe_model(cfop)
-    assert all(item.codigo_cfop == cfop for item in xml.items)
-    assert schema.valor_total_nfe == Decimal("1500.00")
-
+async def test_order_consumption_cfop_requires_manual_selection(monkeypatch, cfop):
     matcher = XMLMatcher(client=None, consumption_cfops=[cfop])
+    xml = make_xml(consumption_items("5102"))
+    order = make_order()
 
-    async def must_not_load_order_items(order):
-        raise AssertionError("Itens do pedido não devem ser consultados")
+    async def normalize(_order):
+        return normalized_order_for_cfops(order, [cfop])
 
-    monkeypatch.setattr(matcher, "_normalizar_pedido", must_not_load_order_items)
+    monkeypatch.setattr(matcher, "_normalizar_pedido", normalize)
+
+    result = await matcher.match(xml, [order])
+
+    assert result["tipo"] == TipoPedido.DUVIDA
+    assert result["modo_associacao"] == TipoAssociacao.USO_CONSUMO
+    assert result["motivo"] == "PEDIDO_USO_CONSUMO_SELECAO_MANUAL"
+    assert "pedido" not in result
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("xml_cfop", "order_cfop"),
+    [("5102", "1556"), ("6102", "2556")],
+)
+async def test_real_nfe_cfop_is_irrelevant_to_order_consumption_rule(
+    monkeypatch, xml_cfop, order_cfop
+):
+    xml, schema = make_real_nfe_model(xml_cfop)
+    assert all(item.codigo_cfop == xml_cfop for item in xml.items)
+    assert schema.valor_total_nfe == Decimal("1500.00")
+    matcher = XMLMatcher(client=None, consumption_cfops=[order_cfop])
     order = make_order(
         number="C00061596",
         value="1500.00",
         supplier="BR00001344",
     )
 
+    async def normalize(_order):
+        return normalized_order_for_cfops(
+            order,
+            [order_cfop],
+            supplier="BR00001344",
+        )
+
+    monkeypatch.setattr(matcher, "_normalizar_pedido", normalize)
     result = await matcher.match(xml, [order])
 
-    assert result["tipo"] == TipoPedido.UNICO
-    assert result["modo_associacao"] == TipoAssociacao.USO_CONSUMO
-    assert result["motivo"] == "MATCH_USO_CONSUMO_VALOR_EXATO"
-    assert result["pedido"] == order
+    assert result["tipo"] == TipoPedido.DUVIDA
+    assert result["motivo"] == "PEDIDO_USO_CONSUMO_SELECAO_MANUAL"
 
 
 @pytest.mark.anyio
-async def test_missing_xml_cfop_does_not_activate_consumption_rule(monkeypatch):
-    xml, _ = make_real_nfe_model("1556", missing_cfop_index=2)
+async def test_missing_xml_cfop_does_not_prevent_order_manual_selection(
+    monkeypatch,
+):
+    xml, _ = make_real_nfe_model("5102", missing_cfop_index=2)
     assert xml.items[1].codigo_cfop is None
     matcher = XMLMatcher(client=None, consumption_cfops=["1556"])
+    order = make_order(value="1500.00", supplier="BR00001344")
 
-    async def normalize(order):
-        return {
-            "fornecedor": "BR00001344",
-            "valor": Decimal("1500.00"),
-            "data": datetime(2026, 12, 1, tzinfo=timezone.utc),
-            "itens": [
-                {
-                    "descricao": "MATERIAL DIVERSO",
-                    "quantidade": Decimal(1),
-                    "preco_unitario": Decimal("1500.00"),
-                    "valor_total": Decimal("1500.00"),
-                    "unidade": "UN",
-                }
-            ],
-            "raw": order,
-        }
+    async def normalize(_order):
+        return normalized_order_for_cfops(
+            order,
+            ["1556"],
+            supplier="BR00001344",
+        )
 
     monkeypatch.setattr(matcher, "_normalizar_pedido", normalize)
+    result = await matcher.match(xml, [order])
 
-    result = await matcher.match(
-        xml,
-        [make_order(value="1500.00", supplier="BR00001344")],
-    )
-
-    assert result.get("modo_associacao") != TipoAssociacao.USO_CONSUMO
-    assert result["motivo"] != "MATCH_USO_CONSUMO_VALOR_EXATO"
+    assert result["tipo"] == TipoPedido.DUVIDA
+    assert result["motivo"] == "PEDIDO_USO_CONSUMO_SELECAO_MANUAL"
 
 
 @pytest.mark.anyio
-async def test_unconfigured_cfop_keeps_conventional_logic(monkeypatch):
+async def test_unconfigured_order_cfop_keeps_conventional_logic(monkeypatch):
     matcher = XMLMatcher(client=None, consumption_cfops=["2556"])
-    xml = make_xml(consumption_items("1556"))
+    xml = make_xml(consumption_items("5102"))
+    order = make_order()
 
-    async def normalize(order):
-        generic_item = {
-            "descricao": "MATERIAL DIVERSO",
-            "quantidade": Decimal(1),
-            "preco_unitario": Decimal("1500.00"),
-            "valor_total": Decimal("1500.00"),
-            "unidade": "UN",
-        }
-        return {
-            "fornecedor": "FOR001",
-            "valor": Decimal("1500.00"),
-            "data": datetime(2026, 12, 1, tzinfo=timezone.utc),
-            "itens": [generic_item],
-            "raw": order,
-        }
+    async def normalize(_order):
+        return normalized_order_for_cfops(order, ["5102"])
 
     monkeypatch.setattr(matcher, "_normalizar_pedido", normalize)
-
-    result = await matcher.match(xml, [make_order()])
+    result = await matcher.match(xml, [order])
 
     assert result["tipo"] == TipoPedido.DUVIDA
     assert result.get("modo_associacao") != TipoAssociacao.USO_CONSUMO
 
 
 @pytest.mark.anyio
-async def test_one_cent_difference_does_not_use_consumption_rule(monkeypatch):
-    matcher = XMLMatcher(client=None, consumption_cfops=["1556"])
-    xml = make_xml(total="1500.00")
-
-    async def must_not_load_order_items(order):
-        raise AssertionError("Itens do pedido não devem ser consultados")
-
-    monkeypatch.setattr(matcher, "_normalizar_pedido", must_not_load_order_items)
-
-    result = await matcher.match(xml, [make_order(value="1500.01")])
-
-    assert result["tipo"] == TipoPedido.DUVIDA
-    assert result["modo_associacao"] == TipoAssociacao.USO_CONSUMO
-    assert result["motivo"] == "PEDIDO_USO_CONSUMO_SEM_VALOR_EXATO"
-
-
-@pytest.mark.anyio
-async def test_consumption_without_exact_value_does_not_fallback_to_confidence(
+async def test_value_difference_never_automatically_matches_consumption_order(
     monkeypatch,
 ):
     matcher = XMLMatcher(client=None, consumption_cfops=["1556"])
+    xml = make_xml(total="1500.00")
+    order = make_order(value="1500.01")
 
-    async def must_not_calculate_conventional_score(order):
-        raise AssertionError(
-            "A modalidade de uso e consumo não pode cair no score convencional"
-        )
+    async def normalize(_order):
+        return normalized_order_for_cfops(order, ["1556"], value="1500.01")
 
-    monkeypatch.setattr(
-        matcher,
-        "_normalizar_pedido",
-        must_not_calculate_conventional_score,
-    )
-
-    result = await matcher.match(
-        make_xml(total="1500.00"),
-        [make_order(value="1499.99")],
-    )
+    monkeypatch.setattr(matcher, "_normalizar_pedido", normalize)
+    result = await matcher.match(xml, [order])
 
     assert result["tipo"] == TipoPedido.DUVIDA
-    assert result["motivo"] == "PEDIDO_USO_CONSUMO_SEM_VALOR_EXATO"
     assert result["modo_associacao"] == TipoAssociacao.USO_CONSUMO
-    assert "pedido" not in result
+    assert result["motivo"] == "PEDIDO_USO_CONSUMO_SELECAO_MANUAL"
 
 
 @pytest.mark.anyio
-async def test_two_orders_with_same_total_require_manual_selection(monkeypatch):
+async def test_consumption_order_does_not_fall_back_to_confidence(monkeypatch):
     matcher = XMLMatcher(client=None, consumption_cfops=["1556"])
+    order = make_order(value="1500.00")
 
-    async def must_not_load_order_items(order):
-        raise AssertionError("Itens do pedido não devem ser consultados")
+    async def normalize(_order):
+        return normalized_order_for_cfops(order, ["1556"])
 
-    monkeypatch.setattr(matcher, "_normalizar_pedido", must_not_load_order_items)
+    def must_not_score(*args, **kwargs):
+        raise AssertionError(
+            "Pedido de uso e consumo não pode cair no score convencional"
+        )
 
-    result = await matcher.match(
-        make_xml(),
-        [make_order("PO001"), make_order("PO002")],
-    )
+    monkeypatch.setattr(matcher, "_normalizar_pedido", normalize)
+    monkeypatch.setattr(matcher, "_score_candidates", must_not_score)
+
+    result = await matcher.match(make_xml(), [order])
 
     assert result["tipo"] == TipoPedido.DUVIDA
-    assert result["motivo"] == "PEDIDO_USO_CONSUMO_AMBIGUO"
-    assert result["modo_associacao"] == TipoAssociacao.USO_CONSUMO
-    assert result["pedidos_empatados"] == ["PO001", "PO002"]
+    assert result["motivo"] == "PEDIDO_USO_CONSUMO_SELECAO_MANUAL"
+
+
+@pytest.mark.anyio
+async def test_mixed_cfops_in_order_require_manual_selection(monkeypatch):
+    matcher = XMLMatcher(client=None, consumption_cfops=["1556"])
+    order = make_order()
+
+    async def normalize(_order):
+        return normalized_order_for_cfops(order, ["5102", "1556"])
+
+    monkeypatch.setattr(matcher, "_normalizar_pedido", normalize)
+    result = await matcher.match(make_xml(), [order])
+
+    assert result["tipo"] == TipoPedido.DUVIDA
+    assert result["motivo"] == "PEDIDO_USO_CONSUMO_SELECAO_MANUAL"
 
 
 @pytest.mark.anyio
@@ -380,38 +377,13 @@ async def test_consumption_rule_never_matches_another_supplier(monkeypatch):
         raise AssertionError("Itens de outro fornecedor não devem ser consultados")
 
     monkeypatch.setattr(matcher, "_normalizar_pedido", must_not_load_order_items)
+    result = await matcher.match(make_xml(), [make_order(supplier="FOR999")])
 
-    result = await matcher.match(
-        make_xml(),
-        [make_order(supplier="FOR999")],
-    )
-
-    assert result["tipo"] == TipoPedido.DUVIDA
-    assert result["motivo"] == "PEDIDO_USO_CONSUMO_SEM_VALOR_EXATO"
-    assert "pedido" not in result
+    assert result["tipo"] == TipoPedido.NAO_ENCONTRADO
+    assert result["motivo"] == "SEM_CANDIDATOS_DO_FORNECEDOR"
 
 
-@pytest.mark.anyio
-async def test_mixed_cfops_keep_conventional_match(monkeypatch):
-    matcher = XMLMatcher(client=None, consumption_cfops=["1556", "2556"])
-    items = [
-        make_xml_item("PRODUTO A", 1, 100, "1556"),
-        make_xml_item("PRODUTO B", 1, 50, "5102"),
-    ]
-    xml = make_xml(items=items, total="150.00")
-
-    async def normalize(order):
-        return normalized_order(items, value="150.00")
-
-    monkeypatch.setattr(matcher, "_normalizar_pedido", normalize)
-
-    result = await matcher.match(xml, [make_order(value="150.00")])
-
-    assert result["tipo"] == TipoPedido.UNICO
-    assert result["modo_associacao"] == TipoAssociacao.CONVENCIONAL
-
-
-def test_consumption_diagnostic_logs_each_cfop_and_configuration(monkeypatch):
+def test_consumption_diagnostic_uses_order_cfops(monkeypatch):
     logged = []
     monkeypatch.setattr(
         xml_import_service.logger,
@@ -419,19 +391,17 @@ def test_consumption_diagnostic_logs_each_cfop_and_configuration(monkeypatch):
         lambda message: logged.append(message),
     )
     matcher = XMLMatcher(client=None, consumption_cfops=["1556", "2556"])
-    xml = make_xml(consumption_items("5102"))
+    xml = matcher._normalizar_nf(make_xml(consumption_items("5102")))
+    order = make_order()
+    normalized = normalized_order_for_cfops(order, ["1556", "5102"])
 
-    ativa, motivo = matcher._log_consumption_diagnostic(
-        matcher._normalizar_nf(xml)
-    )
+    usa_consumo = matcher._log_pedido_consumption_diagnostic(xml, normalized)
 
-    assert ativa is False
-    assert motivo == "CFOP_NAO_CONFIGURADO"
-    assert "cfops_por_item" in logged[0]
-    assert "'5102'" in logged[0]
-    assert "cfops_configurados=['1556', '2556']" in logged[0]
-    assert "regra_ativa=False" in logged[0]
-    assert "valor_total_nfe=1500.00" in logged[0]
+    assert usa_consumo is True
+    assert "cfops_por_linha_pedido" in logged[0]
+    assert "'1556'" in logged[0]
+    assert "cfops_consumo_encontrados=['1556']" in logged[0]
+    assert "pedido_exige_selecao_manual=True" in logged[0]
 
 
 @pytest.mark.anyio
@@ -487,10 +457,21 @@ async def test_supplier_order_fetch_follows_all_pages(monkeypatch):
 
     xml, _ = make_real_nfe_model("1556")
     matcher = XMLMatcher(client=None, consumption_cfops=["1556"])
+
+    async def normalize(order):
+        cfop = "1556" if order.pedido == "C00061596" else "5102"
+        return normalized_order_for_cfops(
+            order,
+            [cfop],
+            value=str(order.valor),
+            supplier=order.codigo_fornecedor,
+        )
+
+    monkeypatch.setattr(matcher, "_normalizar_pedido", normalize)
     result = await matcher.match(xml, orders)
 
-    assert result["tipo"] == TipoPedido.UNICO
-    assert result["pedido"].pedido == "C00061596"
+    assert result["tipo"] == TipoPedido.DUVIDA
+    assert result["pedidos_uso_consumo"] == ["C00061596"]
 
 
 def test_cfop_normalization_removes_spaces_and_duplicates():
@@ -758,11 +739,10 @@ def test_reconciliation_does_not_reuse_order_lines():
 
 
 @pytest.mark.anyio
-async def test_find_purchase_order_enqueues_update_for_consumption_match(
+async def test_find_purchase_order_routes_consumption_order_to_manual_selection(
     monkeypatch,
 ):
     created_events = []
-    saved_orders = []
     xml_model = SimpleNamespace(
         id=5,
         cnpj_emissor="43338797000144",
@@ -774,6 +754,8 @@ async def test_find_purchase_order_enqueues_update_for_consumption_match(
         tracking_code="DOC001",
         status=FiscalDocumentStatus.RECEIVED,
         purchase_order=None,
+        automatic_order_match_blocked=False,
+        message=None,
     )
 
     class FakeXMLImportService:
@@ -793,17 +775,14 @@ async def test_find_purchase_order_enqueues_update_for_consumption_match(
         def __init__(self, *args, **kwargs):
             pass
 
-        async def save_purchase_order(self, **kwargs):
-            saved_orders.append(kwargs)
-
     class FakeMatcher:
         async def match(self, xml, orders):
             return {
-                "tipo": TipoPedido.UNICO,
+                "tipo": TipoPedido.DUVIDA,
                 "modo_associacao": TipoAssociacao.USO_CONSUMO,
-                "pedido": make_order(),
-                "motivo": "MATCH_USO_CONSUMO_VALOR_EXATO",
-                "confianca": Decimal(1),
+                "motivo": "PEDIDO_USO_CONSUMO_SELECAO_MANUAL",
+                "confianca": Decimal(0),
+                "margem": Decimal(0),
             }
 
     async def build_matcher(*args, **kwargs):
@@ -840,18 +819,15 @@ async def test_find_purchase_order_enqueues_update_for_consumption_match(
 
     await jobs.find_purchase_order.__wrapped__(event)
 
-    assert saved_orders[0]["purchase_order_data"] == "PO001"
-    assert tracking.status == FiscalDocumentStatus.ORDER_FOUND
-    assert len(created_events) == 1
-    assert created_events[0].event_type == "update_order"
-    assert created_events[0].payload.purchase_order == "PO001"
+    assert tracking.status == FiscalDocumentStatus.ORDER_SELECTION_PENDING
+    assert "CFOP de uso e consumo" in tracking.message
+    assert created_events == []
 
 
 @pytest.mark.anyio
-async def test_find_purchase_order_keeps_special_note_pending_without_exact_value(
+async def test_persistent_block_prevents_automatic_reassociation(
     monkeypatch,
 ):
-    created_events = []
     matcher_calls = []
     xml_model = SimpleNamespace(
         id=5,
@@ -864,6 +840,7 @@ async def test_find_purchase_order_keeps_special_note_pending_without_exact_valu
         tracking_code="DOC001",
         status=FiscalDocumentStatus.RECEIVED,
         purchase_order=None,
+        automatic_order_match_blocked=True,
         message=None,
     )
 
@@ -880,26 +857,9 @@ async def test_find_purchase_order_keeps_special_note_pending_without_exact_valu
         async def ensure_supplier(self, xml):
             return None
 
-    class FakePurchaseOrderService:
-        def __init__(self, *args, **kwargs):
-            pass
-
-    class FakeMatcher:
-        async def match(self, xml, orders):
-            matcher_calls.append(orders)
-            return {
-                "tipo": TipoPedido.DUVIDA,
-                "motivo": "PEDIDO_USO_CONSUMO_SEM_VALOR_EXATO",
-                "modo_associacao": TipoAssociacao.USO_CONSUMO,
-                "confianca": Decimal(0),
-                "margem": Decimal(0),
-            }
-
     async def build_matcher(*args, **kwargs):
-        return FakeMatcher()
-
-    async def no_supplier_orders(*args, **kwargs):
-        return []
+        matcher_calls.append(True)
+        return SimpleNamespace()
 
     class FakeSession:
         def add(self, model):
@@ -910,16 +870,10 @@ async def test_find_purchase_order_keeps_special_note_pending_without_exact_valu
 
     class FakeOutboxService:
         async def create(self, event):
-            created_events.append(event)
+            raise AssertionError("Associação bloqueada não pode criar eventos")
 
     monkeypatch.setattr(jobs, "XMLImportService", FakeXMLImportService)
-    monkeypatch.setattr(jobs, "PurchaseOrderService", FakePurchaseOrderService)
     monkeypatch.setattr(jobs, "_build_matcher", build_matcher)
-    monkeypatch.setattr(
-        jobs,
-        "get_order_by_cnpj_fornecedor",
-        no_supplier_orders,
-    )
 
     event = SimpleNamespace(
         event=SimpleNamespace(id=99, aggregate_id=5),
@@ -931,12 +885,126 @@ async def test_find_purchase_order_keeps_special_note_pending_without_exact_valu
 
     await jobs.find_purchase_order.__wrapped__(event)
 
-    assert matcher_calls == [[]]
+    assert matcher_calls == []
     assert tracking.status == FiscalDocumentStatus.ORDER_SELECTION_PENDING
-    assert "Nenhum pedido do fornecedor possui valor total exatamente igual" in (
-        tracking.message
+    assert "associação automática está bloqueada" in tracking.message.lower()
+
+
+@pytest.mark.anyio
+async def test_manual_selected_consumption_order_uses_existing_validation_flow(
+    monkeypatch,
+):
+    validated = []
+    xml_model = SimpleNamespace(
+        id=5,
+        cnpj_emissor="43338797000144",
+        codigo_fornecedor="FOR001",
+        valor_total_nfe=Decimal("499.24"),
+        items=consumption_items("5102"),
     )
-    assert created_events == []
+    tracking = SimpleNamespace(
+        id=10,
+        tracking_code="DOC001",
+        status=FiscalDocumentStatus.ORDER_READY,
+        automatic_order_match_blocked=True,
+    )
+
+    class FakeXMLImportService:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def find_outbox_by_id(self, id):
+            return xml_model
+
+    async def order_items(order_number, client):
+        return [
+            MatchExtra(
+                nome="PEDIDO USO E CONSUMO",
+                quantidade=Decimal("1"),
+                valor_unitario=Decimal("1000.00"),
+                linha=1000,
+                item_referencia="P1",
+                codigo_fornecedor="FOR001",
+                codigo_fiscal="1556",
+            )
+        ]
+
+    async def build_matcher(*args, **kwargs):
+        return SimpleNamespace()
+
+    async def capture_validation(**kwargs):
+        validated.append(kwargs)
+
+    monkeypatch.setattr(jobs, "XMLImportService", FakeXMLImportService)
+    monkeypatch.setattr(jobs, "get_order_by_order_number", order_items)
+    monkeypatch.setattr(jobs, "_build_matcher", build_matcher)
+    monkeypatch.setattr(jobs, "_validate_purchase_order", capture_validation)
+
+    event = SimpleNamespace(
+        event=SimpleNamespace(
+            id=99,
+            aggregate_id=5,
+            payload={
+                "purchase_order": "PO001",
+                "operacao_fiscal": "133",
+            },
+        ),
+        session=SimpleNamespace(add=lambda model: None),
+        x3_client=None,
+        tracking_model=tracking,
+    )
+
+    await jobs.validate_selected_purchase_order.__wrapped__(event)
+
+    assert len(validated) == 1
+    assert validated[0]["order"] == "PO001"
+    assert validated[0]["xml_import_model"] is xml_model
+
+
+@pytest.mark.anyio
+async def test_persistent_block_does_not_override_manual_selection(monkeypatch):
+    matcher_calls = []
+    xml_model = SimpleNamespace(
+        id=5,
+        status=XMLStatus.PENDENTE,
+    )
+    tracking = SimpleNamespace(
+        id=10,
+        status=FiscalDocumentStatus.ORDER_READY,
+        automatic_order_match_blocked=True,
+        purchase_order=SimpleNamespace(order="PO001"),
+    )
+
+    class FakeXMLImportService:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def find_outbox_by_id(self, id):
+            return xml_model
+
+    async def build_matcher(*args, **kwargs):
+        matcher_calls.append(True)
+
+    class FakeSession:
+        def add(self, model):
+            pass
+
+    monkeypatch.setattr(jobs, "XMLImportService", FakeXMLImportService)
+    monkeypatch.setattr(jobs, "_build_matcher", build_matcher)
+
+    event = SimpleNamespace(
+        event=SimpleNamespace(id=99, aggregate_id=5),
+        session=FakeSession(),
+        x3_client=None,
+        tracking_model=tracking,
+        outbox_service=SimpleNamespace(),
+    )
+
+    await jobs.find_purchase_order.__wrapped__(event)
+
+    assert matcher_calls == []
+    assert tracking.status == FiscalDocumentStatus.ORDER_READY
+    assert tracking.purchase_order.order == "PO001"
 
 
 @pytest.mark.anyio

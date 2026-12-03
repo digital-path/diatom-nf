@@ -1,6 +1,8 @@
 import asyncio
 from asyncio import sleep
 
+from sqlalchemy import select
+
 from app.core.enums.fiscal_status import FiscalDocumentStatus
 from app.core.enums.pedido import TipoAssociacao, TipoPedido
 from app.core.enums.xml_import_status import ERPStatus, XMLStatus
@@ -16,6 +18,7 @@ from app.modules.change.integrations.x3.mapper import (
 from app.modules.outbox.decorators import OutboxContext, outbox_job
 from app.modules.outbox.schemas.db_schema import OutboxEventCreate, OutBoxPayload
 from app.modules.purchase_order.divergence_engine import DivergenceEngine
+from app.modules.purchase_order.model import PurchaseOrderModel
 from app.modules.purchase_order.service import PurchaseOrderService
 from app.modules.reception.integrations.x3.parser import extrair_messages_x3
 from app.modules.reception.service import ReceptionService
@@ -49,9 +52,21 @@ from app.workers.helper import (
 )
 from app.workers.schemas.match import MatchExtra
 from app.workers.util import backoff_seconds
+from app.shared.models.tracking import DocumentTrackingModel
 
 
 def write_log(xml_request: str, xml_response: str):
+    """
+    Grava payloads de requisição e resposta X3 para diagnóstico local.
+
+    Args:
+        xml_request: XML enviado ao X3.
+        xml_response: XML devolvido pelo X3.
+
+    Efeitos colaterais:
+        Sobrescreve os arquivos ``reception_request.xml`` e
+        ``reception_response.xml`` no diretório atual.
+    """
     with open("reception_request.xml", "w") as f:
         f.write(xml_request)
     with open("reception_response.xml", "w") as f:
@@ -59,40 +74,26 @@ def write_log(xml_request: str, xml_response: str):
 
 
 async def _build_matcher(session, client) -> XMLMatcher:
+    """
+    Cria um matcher com os CFOPs de uso e consumo lidos do banco.
+
+    Args:
+        session: Sessão usada para consultar a configuração.
+        client: Cliente X3 usado pelo matcher.
+
+    Returns:
+        XMLMatcher: Matcher configurado para a execução atual.
+
+    Observações:
+        A configuração é consultada a cada job para que alterações feitas na
+        tela não exijam reiniciar workers.
+    """
     settings_service = ApplicationSettingsService(session=session)
     consumption_cfops = await settings_service.get_consumption_cfops()
     return XMLMatcher(
         client=client,
         embedding_service=None,
         consumption_cfops=consumption_cfops,
-    )
-
-
-async def _enqueue_update_order(
-    *,
-    event: OutboxContext,
-    xml_import_model,
-    order: str,
-    enqueued_by: str,
-) -> None:
-    tracking_model = event.tracking_model
-    tracking_model.status = FiscalDocumentStatus.ORDER_FOUND
-    xml_import_model.status = XMLStatus.VALIDADO
-    event.session.add(tracking_model)
-    event.session.add(xml_import_model)
-    await event.outbox_service.create(
-        OutboxEventCreate(
-            aggregate_type="tracking_model",
-            aggregate_id=tracking_model.id,
-            enqued_by=enqueued_by,
-            tracking_id=tracking_model.id,
-            event_type=OutboxEventType.UPDATE_ORDER,
-            payload=OutBoxPayload(
-                quotation_id=tracking_model.id,
-                quotation_number=tracking_model.tracking_code,
-                purchase_order=order,
-            ),
-        )
     )
 
 
@@ -103,7 +104,31 @@ async def _validate_purchase_order(
     order: str,
     operacao_fiscal: str | None,
     matcher: XMLMatcher,
+    order_items: list[MatchExtra] | None = None,
 ) -> None:
+    """
+    Associa globalmente os itens e valida o pedido selecionado.
+
+    Args:
+        event: Contexto do job com sessão, X3, tracking e Outbox.
+        xml_import_model: Nota fiscal com itens.
+        order: Número do pedido selecionado.
+        operacao_fiscal: Operação fiscal do pedido.
+        matcher: Matcher responsável pela atribuição exclusiva dos itens.
+        order_items: Linhas já consultadas; evita nova chamada ao X3.
+
+    Returns:
+        None.
+
+    Efeitos colaterais:
+        Consulta o X3 quando ``order_items`` não é fornecido, persiste o vínculo
+        do pedido e dos itens, atualiza status e pode criar evento de recepção.
+
+    Observações:
+        A associação usa a matriz global XML × X3. Diferenças de descrição,
+        código ou CFOP não são critérios obrigatórios. Se as linhas não forem
+        associadas com segurança, o fluxo para em seleção manual.
+    """
     session = event.session
     tracking_model = event.tracking_model
     purchase_order_service = PurchaseOrderService(
@@ -113,7 +138,11 @@ async def _validate_purchase_order(
     engine = DivergenceEngine()
 
     logger.info(f"Validando pedido {order} | Operação fiscal: {operacao_fiscal}")
-    results = await matcher.match_itens({"pedido": order})
+    results = (
+        order_items
+        if order_items is not None
+        else await matcher.match_itens({"pedido": order})
+    )
     ordered_results = sorted(results or [], key=lambda row: row.linha or 0)
     item_assignments, assignment_issues = match_xml_items_to_order(
         ordered_results,
@@ -222,6 +251,24 @@ async def _validate_purchase_order(
 
 @outbox_job(backoff_seconds=backoff_seconds)
 async def find_purchase_order(event: OutboxContext) -> None:
+    """
+    Pesquisa e classifica pedidos candidatos para uma nota importada.
+
+    Args:
+        event: Contexto do evento de pesquisa.
+
+    Returns:
+        None.
+
+    Efeitos colaterais:
+        Atualiza status, marca a pesquisa como em andamento, consulta o X3,
+        valida pedido/itens e enfileira os próximos eventos.
+
+    Observações:
+        Pedidos com CFOP de uso e consumo nas linhas são enviados para seleção
+        manual. Um bloqueio persistente impede que uma desassociação manual seja
+        desfeita por uma nova execução automática.
+    """
 
     evento = event.event
     logger.info(f"A função find_purchase_order foi chamada para o evento {evento.id}")
@@ -231,45 +278,51 @@ async def find_purchase_order(event: OutboxContext) -> None:
 
     xml_import_service = XMLImportService(session=session, client=client)
     purchase_order_service = PurchaseOrderService(session=session, client=client)
-    matcher = await _build_matcher(session=session, client=client)
 
     xml_import_model = await xml_import_service.find_outbox_by_id(
         id=evento.aggregate_id
     )
+    tracking_model = event.tracking_model
 
+    if getattr(tracking_model, "automatic_order_match_blocked", False):
+        if (
+            tracking_model.purchase_order
+            or tracking_model.status == FiscalDocumentStatus.ORDER_READY
+        ):
+            logger.info(
+                f"Nota {xml_import_model.id}: associação automática bloqueada, "
+                "mas já existe seleção manual em andamento"
+            )
+            return
+        tracking_model.status = FiscalDocumentStatus.ORDER_SELECTION_PENDING
+        tracking_model.message = (
+            "A associação automática está bloqueada. Selecione manualmente "
+            "o pedido correto."
+        )
+        xml_import_model.status = XMLStatus.PENDENTE
+        session.add(tracking_model)
+        session.add(xml_import_model)
+        logger.info(
+            f"Nota {xml_import_model.id}: associação automática bloqueada "
+            "persistentemente"
+        )
+        return
+
+    matcher = await _build_matcher(session=session, client=client)
     await xml_import_service.ensure_estabelecimento(xml_import_model)
     await xml_import_service.ensure_supplier(xml_import_model)
+    tracking_model.status = FiscalDocumentStatus.ORDER_SEARCHING
+    xml_import_model.status = XMLStatus.PROCESSANDO
+    session.add(tracking_model)
+    session.add(xml_import_model)
     await session.commit()
 
     orders = await get_order_by_cnpj_fornecedor(
         xml_import_model.cnpj_emissor, client=client
     )
 
-    tracking_model = event.tracking_model
     resultado = await matcher.match(xml_import_model, orders or [])
-    if (
-        resultado
-        and resultado["tipo"] == TipoPedido.UNICO
-        and resultado.get("modo_associacao") == TipoAssociacao.USO_CONSUMO
-    ):
-        logger.info(
-            f"Pedido {resultado['pedido'].pedido} identificado pela regra "
-            "de uso e consumo"
-        )
-        await purchase_order_service.save_purchase_order(
-            purchase_order_data=resultado["pedido"].pedido,
-            tracking_id=tracking_model.id,
-            was_created=False,
-            operacao_fiscal=resultado["pedido"].operacao_fiscal,
-        )
-        await _enqueue_update_order(
-            event=event,
-            xml_import_model=xml_import_model,
-            order=resultado["pedido"].pedido,
-            enqueued_by="find_purchase_order_uso_consumo",
-        )
-
-    elif resultado and resultado["tipo"] == TipoPedido.UNICO:
+    if resultado and resultado["tipo"] == TipoPedido.UNICO:
         logger.info("Pedido encontrado")
         await _validate_purchase_order(
             event=event,
@@ -314,16 +367,10 @@ async def find_purchase_order(event: OutboxContext) -> None:
         tracking_model.status = FiscalDocumentStatus.ORDER_SELECTION_PENDING
         xml_import_model.status = XMLStatus.PENDENTE
         motivo = resultado.get("motivo")
-        if motivo == "PEDIDO_USO_CONSUMO_SEM_VALOR_EXATO":
+        if motivo == "PEDIDO_USO_CONSUMO_SELECAO_MANUAL":
             tracking_model.message = (
-                "Nenhum pedido do fornecedor possui valor total exatamente "
-                "igual ao da nota para a regra de uso e consumo. "
-                "Selecione um pedido manualmente para revisão."
-            )
-        elif motivo == "PEDIDO_USO_CONSUMO_AMBIGUO":
-            tracking_model.message = (
-                "Mais de um pedido do fornecedor possui valor total igual ao "
-                "da nota. Selecione manualmente o pedido correto."
+                "Um ou mais pedidos possuem CFOP de uso e consumo nas linhas "
+                "do ERP. Selecione manualmente o pedido correto."
             )
         else:
             tracking_model.message = (
@@ -358,6 +405,24 @@ async def find_purchase_order(event: OutboxContext) -> None:
 
 @outbox_job(backoff_seconds=backoff_seconds)
 async def validate_selected_purchase_order(event: OutboxContext) -> None:
+    """
+    Valida o pedido escolhido manualmente pelo usuário.
+
+    Args:
+        event: Contexto com payload contendo ``purchase_order`` e operação
+            fiscal.
+
+    Returns:
+        None.
+
+    Efeitos colaterais:
+        Consulta itens no X3 e delega a validação, que pode persistir vínculos e
+        enfileirar recepção.
+
+    Observações:
+        Antes da validação, confirma que todas as linhas pertencem ao fornecedor
+        da nota. Reutiliza as linhas consultadas para evitar duplicidade de I/O.
+    """
     evento = event.event
     session = event.session
     client = event.x3_client
@@ -392,34 +457,35 @@ async def validate_selected_purchase_order(event: OutboxContext) -> None:
 
     matcher = await _build_matcher(session=session, client=client)
 
-    if (
-        matcher.uses_consumption_rule(xml_import_model)
-        and order_lines_total(order_items or [])
-        == matcher._valor_monetario(xml_import_model.valor_total_nfe)
-    ):
-        logger.info(
-            f"Pedido selecionado {order} utiliza a regra de uso e consumo "
-            f"para a nota {xml_import_model.id}"
-        )
-        await _enqueue_update_order(
-            event=event,
-            xml_import_model=xml_import_model,
-            order=order,
-            enqueued_by="validate_selected_purchase_order_uso_consumo",
-        )
-        return
-
     await _validate_purchase_order(
         event=event,
         xml_import_model=xml_import_model,
         order=order,
         operacao_fiscal=operacao_fiscal,
         matcher=matcher,
+        order_items=order_items,
     )
 
 
 @outbox_job(backoff_seconds=backoff_seconds)
 async def receipt_created(event: OutboxContext) -> None:
+    """
+    Cria ou localiza a recepção de um pedido no X3.
+
+    Args:
+        event: Contexto do evento de recepção.
+
+    Returns:
+        None.
+
+    Efeitos colaterais:
+        Consulta e cria recepção no X3, atualiza linhas fiscais locais, status e
+        próximo evento do Outbox.
+
+    Observações:
+        Antes de qualquer alteração, relê o estado com bloqueio de linha. Se a
+        associação foi removida ou o fluxo avançou, a recepção não continua.
+    """
     logger.info(f"A função receipt_created foi chamada para o evento {event.event.id}")
     session = event.session
     client = event.x3_client
@@ -427,6 +493,37 @@ async def receipt_created(event: OutboxContext) -> None:
     tracking_model = event.tracking_model
 
     await sleep(2)
+
+    current_state = (
+        await session.execute(
+            select(
+                DocumentTrackingModel.status,
+                DocumentTrackingModel.automatic_order_match_blocked,
+            )
+            .where(DocumentTrackingModel.id == tracking_model.id)
+            .with_for_update()
+        )
+    ).one_or_none()
+    purchase_order_id = await session.scalar(
+        select(PurchaseOrderModel.id).where(
+            PurchaseOrderModel.tracking_id == tracking_model.id
+        )
+    )
+    allowed_receipt_statuses = {
+        FiscalDocumentStatus.ORDER_FOUND,
+        FiscalDocumentStatus.ORDER_CREATED,
+    }
+    if (
+        not current_state
+        or current_state.status not in allowed_receipt_statuses
+        or not purchase_order_id
+    ):
+        logger.warning(
+            f"Recepção da nota {tracking_model.id} cancelada: associação "
+            f"alterada ou processamento já avançou "
+            f"(status={getattr(current_state, 'status', None)})"
+        )
+        return
 
     order = tracking_model.purchase_order.order
 
@@ -572,6 +669,18 @@ async def create_product(event: OutboxContext) -> None:
 
 @outbox_job(backoff_seconds=backoff_seconds)
 async def order_created(event: OutboxContext) -> None:
+    """
+    Cria um pedido de compra quando nenhum pedido existente foi associado.
+
+    Args:
+        event: Contexto do evento de criação.
+
+    Returns:
+        None.
+
+    Efeitos colaterais:
+        Cria pedido no X3, persiste vínculo e linhas locais e enfileira recepção.
+    """
     evento = event.event
     logger.info(f"A função order_created foi chamada para o evento {evento.id}")
 
@@ -623,6 +732,19 @@ async def order_created(event: OutboxContext) -> None:
 
 @outbox_job(backoff_seconds=backoff_seconds)
 async def billing_created(event: OutboxContext) -> None:
+    """
+    Cria ou localiza o faturamento e aciona a validação fiscal no Sage IVA.
+
+    Args:
+        event: Contexto do evento de faturamento.
+
+    Returns:
+        None.
+
+    Efeitos colaterais:
+        Consulta/cria faturamento no X3, persiste dados locais, atualiza status e
+        envia comando ao Sage IVA.
+    """
     evento = event.event
 
     logger.info(f"A função billing_created foi chamada para o evento {evento.id}")
@@ -717,6 +839,27 @@ async def _remove_order_lines(
     order: str,
     lines: list[MatchExtra],
 ) -> None:
+    """
+    Remove linhas antigas de um pedido depois de confirmar as linhas novas.
+
+    Args:
+        client: Cliente X3.
+        order: Número do pedido.
+        lines: Linhas que devem ser removidas.
+
+    Returns:
+        None.
+
+    Raises:
+        Exception: Repropaga falhas não relacionadas à concorrência de cursor.
+
+    Efeitos colaterais:
+        Executa operações de remoção no X3.
+
+    Observações:
+        As linhas são removidas em ordem decrescente para evitar deslocamento de
+        números entre exclusões. Conflitos de cursor são repetidos com espera.
+    """
     line_numbers = sorted(
         {int(line.linha) for line in lines if line.linha is not None},
         reverse=True,
@@ -753,6 +896,25 @@ async def _remove_order_lines(
 
 @outbox_job(backoff_seconds=backoff_seconds)
 async def update_order(event: OutboxContext) -> None:
+    """
+    Atualiza uma composição existente de pedido no X3 de forma repetível.
+
+    Args:
+        event: Contexto do evento de atualização.
+
+    Returns:
+        None.
+
+    Efeitos colaterais:
+        Consulta o pedido, prepara produtos, insere itens, remove linhas antigas,
+        confirma a composição e enfileira recepção.
+
+    Observações:
+        A operação compara assinaturas de código, quantidade e preço para evitar
+        duplicação. Linhas originais só são removidas após confirmação dos novos
+        itens. O fluxo atual de associação manual não chama este job
+        automaticamente, preservando entregas parciais existentes.
+    """
     session = event.session
     client = event.x3_client
     evento = event.event

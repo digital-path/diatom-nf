@@ -4,6 +4,7 @@ from enum import StrEnum
 class FiscalDocumentStatus(StrEnum):
     RECEIVED = "RECEIVED"
     PARSED = "PARSED"
+    ORDER_SEARCHING = "ORDER_SEARCHING"
     ORDER_FOUND = "ORDER_FOUND"
     ORDER_NOT_FOUND = "ORDER_NOT_FOUND"
     ORDER_SELECTION_PENDING = "ORDER_SELECTION_PENDING"
@@ -23,6 +24,7 @@ class FiscalDocumentStatus(StrEnum):
 STATUS_LABELS_PT = {
     "RECEIVED": "Recebemos seu documento",
     "PARSED": "Analisamos o documento",
+    "ORDER_SEARCHING": "Pesquisando pedidos no ERP",
     "ORDER_FOUND": "Encontramos seu pedido",
     "ORDER_NOT_FOUND": "Não encontramos o pedido",
     "ORDER_SELECTION_PENDING": "Escolha de pedido necessária",
