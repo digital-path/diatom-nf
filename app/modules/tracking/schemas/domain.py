@@ -10,6 +10,7 @@ def format_ref(value):
 
 
 class XMLItemSchema(BaseModel):
+    id: Optional[int] = None
     codigo: str
     descricao: Optional[str]
     quantidade: Optional[float]
@@ -60,3 +61,4 @@ class ValidacaoResponseSchema(BaseModel):
     found: bool
     validationResult: ValidationResultSchema
     can_unlink_order: bool = False
+    operation_in_progress: bool = False

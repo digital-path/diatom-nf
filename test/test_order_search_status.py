@@ -129,6 +129,17 @@ def test_validation_response_exposes_backend_unlink_permission():
     assert response.can_unlink_order is True
 
 
+def test_validation_response_marks_async_order_operation_in_progress():
+    response = map_validacao_response(
+        make_tracking(
+            FiscalDocumentStatus.ORDER_READY,
+            order="C00061596",
+        )
+    )
+
+    assert response.operation_in_progress is True
+
+
 def test_order_status_is_used_in_desktop_and_mobile_rendering():
     javascript = (ROOT / "app/static/js/xmls.js").read_text()
 

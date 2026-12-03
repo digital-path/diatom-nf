@@ -11,6 +11,7 @@ from app.core.enums.fiscal_status import FiscalDocumentStatus
 from app.core.enums.xml_import_status import TipoAcao, XMLStatus
 from app.core.integrations.x3 import X3HttpClient
 from app.core.logging import logger
+from app.modules.application_settings.service import ApplicationSettingsService
 
 from app.modules.outbox.schemas.db_schema import OutboxEventCreate, OutBoxPayload
 from app.modules.outbox.service import OutBoxService
@@ -35,13 +36,19 @@ from app.modules.xml_import.integrations.x3.http.query import (
 from app.modules.xml_import.rules import map_validacao_response
 from app.modules.xml_import.schemas.nfe_55_schema import ActionRequest, NFeSchema
 from app.modules.xml_import.schemas.response_schema import (
+    ItemAssociationResultSchema,
+    ItemAssociationsUpdateSchema,
     PurchaseOrderItemsResponseSchema,
     PurchaseOrderItemSchema,
     PurchaseOrderOptionSchema,
     PurchaseOrdersPageSchema,
     ResponseSchema,
 )
-from app.modules.xml_import.service import XMLImportService
+from app.modules.xml_import.service import (
+    MatchResultService,
+    XMLImportService,
+    XMLMatcher,
+)
 from app.shared.deps.db import get_session
 from app.shared.deps.http_client import get_x3_client
 from app.workers.event_types import OutboxEventType
@@ -75,6 +82,50 @@ def _map_purchase_order_item(item) -> PurchaseOrderItemSchema:
         valor_total_calculado=valor_total_calculado,
         cfop=item.codigo_fiscal,
     )
+
+
+def _expanded_order_line(line: int | None) -> int | None:
+    """
+    Expande a linha local compactada para o formato POPLIN do X3.
+
+    Args:
+        line: Linha persistida no banco local.
+
+    Returns:
+        int | None: Linha multiplicada por mil quando necessário.
+    """
+    if line is None:
+        return None
+    return int(line) * 1000 if int(line) < 1000 else int(line)
+
+
+def _association_results(
+    assignments: list[dict],
+    *,
+    source: str,
+) -> list[ItemAssociationResultSchema]:
+    """
+    Converte atribuições do matcher em contrato da API.
+
+    Args:
+        assignments: Pares retornados por ``XMLMatcher.assign_items``.
+        source: Origem do resultado, como ``suggestion`` ou ``saved``.
+
+    Returns:
+        list[ItemAssociationResultSchema]: Associações serializáveis.
+    """
+    return [
+        ItemAssociationResultSchema(
+            xml_item_id=item["item_nf"]["item_id"],
+            order_line=int(item["item_pedido"]["linha"]),
+            item_reference=item["item_pedido"].get("item_referencia"),
+            quantity=item["item_pedido"].get("quantidade"),
+            unit_price=item["item_pedido"].get("preco_unitario"),
+            score=item.get("score"),
+            source=source,
+        )
+        for item in assignments
+    ]
 
 
 def method_payment_to_bool(value: str) -> bool:
@@ -368,11 +419,190 @@ async def get_purchase_order_items(
             detail="O pedido selecionado não pertence ao fornecedor da nota",
         )
 
+    suggestions = []
+    saved_associations = []
+    ambiguous = False
+    issues = []
+    xml_items_for_association = getattr(xml_import, "items", [])
+    has_identifiable_items = bool(xml_items_for_association) and all(
+        getattr(item, "id", None) is not None
+        for item in xml_items_for_association
+    )
+    if has_identifiable_items:
+        consumption_cfops = await ApplicationSettingsService(
+            session
+        ).get_consumption_cfops()
+        matcher = XMLMatcher(
+            client=x3_client,
+            consumption_cfops=consumption_cfops,
+        )
+        assignment = matcher.assign_items(xml_items_for_association, order_items)
+        suggestions = _association_results(
+            assignment["assignments"],
+            source="suggestion",
+        )
+        order_lines = {
+            int(item.linha) for item in order_items if item.linha is not None
+        }
+        persisted = await MatchResultService(session).list_by_xml_import(
+            xml_import.id
+        )
+        saved_associations = [
+            ItemAssociationResultSchema(
+                xml_item_id=item.item_id,
+                order_line=_expanded_order_line(item.linha),
+                item_reference=item.item_referencia,
+                quantity=item.quantidade,
+                unit_price=item.valor_unitario,
+                source="saved",
+            )
+            for item in persisted
+            if item.linha is not None
+            and _expanded_order_line(item.linha) in order_lines
+        ]
+        ambiguous = assignment["ambiguous"]
+        issues = assignment["issues"]
+
     return PurchaseOrderItemsResponseSchema(
         numero_pedido=numero_pedido,
         codigo_fornecedor=order_summary.codigo_fornecedor,
         items=[_map_purchase_order_item(item) for item in order_items],
+        suggestions=suggestions,
+        saved_associations=saved_associations,
+        ambiguous=ambiguous,
+        issues=issues,
     )
+
+
+@router.put(
+    "/validacao/{xml_id}/purchase-orders/{numero_pedido}/item-associations"
+)
+async def save_item_associations(
+    xml_id: int,
+    numero_pedido: str,
+    payload: ItemAssociationsUpdateSchema,
+    session: AsyncSession = Depends(get_session),
+    x3_client: X3HttpClient = Depends(get_x3_client),
+):
+    """
+    Valida e persiste a associação manual entre itens XML e linhas X3.
+
+    Args:
+        xml_id: ID da nota fiscal.
+        numero_pedido: Pedido escolhido para validação.
+        payload: Lista completa de pares item XML × linha X3.
+        session: Sessão assíncrona.
+        x3_client: Cliente usado para confirmar pedido e linhas.
+
+    Returns:
+        dict: Confirmação e associações persistidas.
+
+    Efeitos colaterais:
+        Consulta o X3 e grava vínculos em ``ItemMatchResult``.
+
+    Observações:
+        O backend valida fornecedor, pertencimento das linhas e exclusividade.
+        Quantidade, preço e referência são copiados da resposta do X3.
+    """
+    tracking = await _get_tracking(
+        tracking_service=TrackingService(session, x3_client),
+        xml_id=xml_id,
+        for_update=True,
+    )
+    if tracking.status not in {
+        FiscalDocumentStatus.ORDER_SELECTION_PENDING,
+        FiscalDocumentStatus.ORDER_NOT_FOUND,
+    }:
+        raise HTTPException(
+            status_code=409,
+            detail="A nota não está disponível para associação manual",
+        )
+    if not SAFE_PURCHASE_ORDER_PATTERN.fullmatch(numero_pedido):
+        raise HTTPException(status_code=422, detail="Número do pedido inválido")
+
+    xml_import = tracking.xml_import
+    try:
+        order_summary = await get_order_summary_for_supplier(
+            xml_import.cnpj_emissor,
+            numero_pedido,
+            x3_client,
+        )
+        order_items = await get_order_by_order_number(numero_pedido, x3_client)
+    except (httpx.HTTPError, ValueError, TypeError, KeyError) as exc:
+        raise HTTPException(
+            status_code=503 if isinstance(exc, httpx.HTTPError) else 502,
+            detail="Não foi possível consultar o pedido no ERP",
+        ) from exc
+
+    supplier_codes = {
+        item.codigo_fornecedor for item in order_items or [] if item.codigo_fornecedor
+    }
+    if (
+        not order_summary
+        or order_summary.codigo_fornecedor != xml_import.codigo_fornecedor
+        or supplier_codes != {xml_import.codigo_fornecedor}
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="O pedido selecionado não pertence ao fornecedor da nota",
+        )
+
+    xml_items = {item.id: item for item in xml_import.items}
+    associations = payload.associations
+    xml_ids = [association.xml_item_id for association in associations]
+    order_lines = [association.order_line for association in associations]
+    if len(xml_ids) != len(set(xml_ids)) or len(order_lines) != len(set(order_lines)):
+        raise HTTPException(
+            status_code=422,
+            detail="Um item ou uma linha foi associado mais de uma vez",
+        )
+    if set(xml_ids) != set(xml_items):
+        raise HTTPException(
+            status_code=422,
+            detail="Todas as linhas da nota devem possuir uma associação",
+        )
+
+    lines_by_number = {
+        int(item.linha): item for item in order_items or [] if item.linha is not None
+    }
+    if not set(order_lines).issubset(lines_by_number):
+        raise HTTPException(
+            status_code=422,
+            detail="Uma ou mais linhas não pertencem ao pedido selecionado",
+        )
+
+    match_result_service = MatchResultService(session)
+    saved = []
+    for association in associations:
+        line = lines_by_number[association.order_line]
+        result = await match_result_service.save_manual_assignment(
+            item_id=association.xml_item_id,
+            data=line,
+            linha=association.order_line,
+        )
+        saved.append(result)
+
+    tracking.message = (
+        f"Associações manuais salvas para o pedido {numero_pedido}. "
+        "Confirme o pedido para continuar."
+    )
+    session.add(tracking)
+    await session.commit()
+    return {
+        "success": True,
+        "message": tracking.message,
+        "associations": [
+            ItemAssociationResultSchema(
+                xml_item_id=item.item_id,
+                order_line=_expanded_order_line(item.linha),
+                item_reference=item.item_referencia,
+                quantity=item.quantidade,
+                unit_price=item.valor_unitario,
+                source="saved",
+            )
+            for item in saved
+        ],
+    }
 
 
 # ---------------
@@ -396,8 +626,66 @@ async def execute_action(
         in {
             TipoAcao.SEARCH_MANUAL,
             TipoAcao.UNLINK_ORDER,
+            TipoAcao.CREATE_ORDER,
+            TipoAcao.UPDATE_ALL_ITEMS,
         },
     )
+    if request.action == TipoAcao.CREATE_ORDER:
+        if tracking_model.purchase_order:
+            raise HTTPException(
+                status_code=409,
+                detail="A nota já possui um pedido associado ou em criação",
+            )
+        if tracking_model.status not in {
+            FiscalDocumentStatus.ORDER_SELECTION_PENDING,
+            FiscalDocumentStatus.ORDER_NOT_FOUND,
+        }:
+            raise HTTPException(
+                status_code=409,
+                detail="A nota não está disponível para criação de pedido",
+            )
+
+        creation_events = await outbox_service.list_active_by_tracking(
+            tracking_id=tracking_model.id,
+            event_types={
+                OutboxEventType.CREATED_PRODUCT.value,
+                OutboxEventType.ORDER_CREATED.value,
+                OutboxEventType.RECEIPT_CREATED.value,
+            },
+        )
+        if creation_events:
+            raise HTTPException(
+                status_code=409,
+                detail="A criação do pedido já está em andamento para esta nota",
+            )
+
+        tracking_model.automatic_order_match_blocked = True
+        tracking_model.status = FiscalDocumentStatus.PRODUCT_CREATE
+        tracking_model.message = (
+            "Criando produtos e novo pedido com os itens da nota fiscal"
+        )
+        tracking_model.xml_import.status = XMLStatus.PROCESSANDO
+        session.add(tracking_model)
+        session.add(tracking_model.xml_import)
+        await outbox_service.create(
+            OutboxEventCreate(
+                aggregate_type="tracking_model",
+                aggregate_id=tracking_model.id,
+                tracking_id=tracking_model.id,
+                enqued_by="create_order_action",
+                event_type=OutboxEventType.CREATED_PRODUCT,
+                payload=OutBoxPayload(
+                    quotation_id=tracking_model.id,
+                    quotation_number=tracking_model.tracking_code,
+                ),
+            )
+        )
+        await session.commit()
+        return {
+            "success": True,
+            "message": "Criação do pedido iniciada",
+        }
+
     if request.action == TipoAcao.ACCEPT:
         send_reception_event = OutboxEventCreate(
             aggregate_type="tracking_model",
@@ -531,6 +819,114 @@ async def execute_action(
         return {
             "success": True,
             "message": f"Pedido {request.numero_pedido} enviado para validação",
+        }
+    elif request.action == TipoAcao.UPDATE_ALL_ITEMS:
+        from app.modules.purchase_order.service import PurchaseOrderService
+
+        if not request.numero_pedido:
+            raise HTTPException(
+                status_code=422,
+                detail="Número do pedido é obrigatório para atualização completa",
+            )
+        if tracking_model.status not in {
+            FiscalDocumentStatus.ORDER_SELECTION_PENDING,
+            FiscalDocumentStatus.ORDER_NOT_FOUND,
+            FiscalDocumentStatus.ORDER_READY,
+        }:
+            raise HTTPException(
+                status_code=409,
+                detail="A nota não está disponível para atualização completa",
+            )
+        if tracking_model.reception or tracking_model.billing:
+            raise HTTPException(
+                status_code=409,
+                detail="O pedido já avançou para recepção ou faturamento",
+            )
+
+        active_events = await outbox_service.list_active_by_tracking(
+            tracking_id=tracking_model.id,
+            event_types={
+                OutboxEventType.VALIDATE_SELECTED_PURCHASE_ORDER.value,
+                OutboxEventType.UPDATE_ORDER.value,
+                OutboxEventType.CREATED_PRODUCT.value,
+                OutboxEventType.ORDER_CREATED.value,
+                OutboxEventType.RECEIPT_CREATED.value,
+                OutboxEventType.BILLING_CREATED.value,
+            },
+        )
+        if active_events:
+            raise HTTPException(
+                status_code=409,
+                detail="Já existe um processamento de pedido em andamento",
+            )
+
+        xml_import = tracking_model.xml_import
+        try:
+            order_summary = await get_order_summary_for_supplier(
+                xml_import.cnpj_emissor,
+                request.numero_pedido,
+                x3_client,
+            )
+            order_items = await get_order_by_order_number(
+                request.numero_pedido,
+                x3_client,
+            )
+        except (httpx.HTTPError, ValueError, TypeError, KeyError) as exc:
+            raise HTTPException(
+                status_code=503 if isinstance(exc, httpx.HTTPError) else 502,
+                detail="Não foi possível validar o pedido no ERP",
+            ) from exc
+
+        supplier_codes = {
+            item.codigo_fornecedor
+            for item in order_items or []
+            if item.codigo_fornecedor
+        }
+        if (
+            not order_summary
+            or order_summary.codigo_fornecedor != xml_import.codigo_fornecedor
+            or supplier_codes != {xml_import.codigo_fornecedor}
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail="O pedido selecionado não pertence ao fornecedor da nota",
+            )
+
+        purchase_order_service = PurchaseOrderService(session, x3_client)
+        await purchase_order_service.save_purchase_order(
+            purchase_order_data=request.numero_pedido,
+            tracking_id=tracking_model.id,
+            was_created=False,
+            operacao_fiscal=order_summary.operacao_fiscal,
+        )
+        tracking_model.automatic_order_match_blocked = True
+        tracking_model.status = FiscalDocumentStatus.ORDER_READY
+        tracking_model.message = (
+            f"Substituindo todos os itens do pedido {request.numero_pedido} "
+            "pelos itens da nota fiscal"
+        )
+        xml_import.status = XMLStatus.PROCESSANDO
+        session.add(tracking_model)
+        session.add(xml_import)
+        await outbox_service.create(
+            OutboxEventCreate(
+                aggregate_type="tracking_model",
+                aggregate_id=tracking_model.id,
+                tracking_id=tracking_model.id,
+                enqued_by="update_all_items_action",
+                event_type=OutboxEventType.UPDATE_ORDER,
+                payload=OutBoxPayload(
+                    quotation_id=tracking_model.id,
+                    quotation_number=tracking_model.tracking_code,
+                    purchase_order=request.numero_pedido,
+                    operacao_fiscal=order_summary.operacao_fiscal,
+                ),
+            )
+        )
+        await session.commit()
+        return {
+            "success": True,
+            "message": "Atualização completa do pedido iniciada",
         }
     elif request.action == TipoAcao.UNLINK_ORDER:
         from app.modules.purchase_order.service import PurchaseOrderService

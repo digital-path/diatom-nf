@@ -97,6 +97,21 @@ async def _build_matcher(session, client) -> XMLMatcher:
     )
 
 
+def _expanded_order_line(line: int | None) -> int | None:
+    """
+    Converte a linha compactada do banco para o número POPLIN do X3.
+
+    Args:
+        line: Linha armazenada em ``ItemMatchResult``.
+
+    Returns:
+        int | None: Linha no formato usado pela resposta do X3.
+    """
+    if line is None:
+        return None
+    return int(line) * 1000 if int(line) < 1000 else int(line)
+
+
 async def _validate_purchase_order(
     *,
     event: OutboxContext,
@@ -105,6 +120,7 @@ async def _validate_purchase_order(
     operacao_fiscal: str | None,
     matcher: XMLMatcher,
     order_items: list[MatchExtra] | None = None,
+    manual_assignments: dict[int, object] | None = None,
 ) -> None:
     """
     Associa globalmente os itens e valida o pedido selecionado.
@@ -116,6 +132,8 @@ async def _validate_purchase_order(
         operacao_fiscal: Operação fiscal do pedido.
         matcher: Matcher responsável pela atribuição exclusiva dos itens.
         order_items: Linhas já consultadas; evita nova chamada ao X3.
+        manual_assignments: Mapa de linhas já salvas manualmente, quando
+            completo. Nesse caso, substitui as sugestões automáticas.
 
     Returns:
         None.
@@ -144,11 +162,15 @@ async def _validate_purchase_order(
         else await matcher.match_itens({"pedido": order})
     )
     ordered_results = sorted(results or [], key=lambda row: row.linha or 0)
-    item_assignments, assignment_issues = match_xml_items_to_order(
-        ordered_results,
-        xml_import_model.items,
-        matcher,
-    )
+    if manual_assignments is not None:
+        item_assignments = manual_assignments
+        assignment_issues = []
+    else:
+        item_assignments, assignment_issues = match_xml_items_to_order(
+            ordered_results,
+            xml_import_model.items,
+            matcher,
+        )
 
     if assignment_issues or len(item_assignments) != len(xml_import_model.items):
         tracking_model.status = FiscalDocumentStatus.ORDER_SELECTION_PENDING
@@ -387,18 +409,10 @@ async def find_purchase_order(event: OutboxContext) -> None:
     else:
         tracking_model.status = FiscalDocumentStatus.ORDER_NOT_FOUND
         xml_import_model.status = XMLStatus.DIVERGENTE
-        send_reception_event = OutboxEventCreate(
-            aggregate_type="tracking_model",
-            aggregate_id=event.tracking_model.id,
-            enqued_by="find_purchase_order",
-            tracking_id=event.tracking_model.id,
-            event_type=OutboxEventType.CREATED_PRODUCT,
-            payload=OutBoxPayload(
-                quotation_id=event.tracking_model.id,
-                quotation_number=event.tracking_model.tracking_code,
-            ),
+        tracking_model.message = (
+            "Nenhum pedido compatível foi encontrado. Selecione um pedido "
+            "existente ou crie um novo pedido com os itens do XML."
         )
-        await event.outbox_service.create(send_reception_event)
     session.add(tracking_model)
     session.add(xml_import_model)
 
@@ -456,6 +470,21 @@ async def validate_selected_purchase_order(event: OutboxContext) -> None:
         return
 
     matcher = await _build_matcher(session=session, client=client)
+    match_result_service = MatchResultService(session=session, client=client)
+    saved = await match_result_service.list_by_xml_import(xml_import_model.id)
+    saved_by_line = {
+        _expanded_order_line(item.linha): item.item
+        for item in saved
+        if item.linha is not None and item.item is not None
+    }
+    ordered_order_items = sorted(order_items or [], key=lambda item: item.linha or 0)
+    manual_assignments = {}
+    for order_index, order_item in enumerate(ordered_order_items):
+        matched_item = saved_by_line.get(int(order_item.linha))
+        if matched_item is not None:
+            manual_assignments[order_index] = matched_item
+    if len(manual_assignments) != len(xml_import_model.items):
+        manual_assignments = None
 
     await _validate_purchase_order(
         event=event,
@@ -464,6 +493,7 @@ async def validate_selected_purchase_order(event: OutboxContext) -> None:
         operacao_fiscal=operacao_fiscal,
         matcher=matcher,
         order_items=order_items,
+        manual_assignments=manual_assignments,
     )
 
 
@@ -647,6 +677,15 @@ async def create_product(event: OutboxContext) -> None:
 
     results = await asyncio.gather(*tasks, return_exceptions=True)
     produtos = [r for r in results if isinstance(r, ItemMatchResult)]
+    errors = [result for result in results if isinstance(result, Exception)]
+    if errors or len(produtos) != len(items):
+        logger.error(
+            f"Falha ao preparar produtos da nota {xml_import_model.id}: "
+            f"resultados={len(produtos)}/{len(items)} erros={errors}"
+        )
+        raise RuntimeError(
+            "Não foi possível criar ou localizar todos os produtos da nota"
+        )
     session.add_all(produtos)
 
     send_reception_event = OutboxEventCreate(
@@ -691,6 +730,12 @@ async def order_created(event: OutboxContext) -> None:
     purchase_order_service = PurchaseOrderService(session=session, client=client)
 
     xml_import_model = await xml_import_service.find_by_tracking_id(evento.tracking_id)
+    if tracking_model.purchase_order and tracking_model.purchase_order.was_created:
+        logger.info(
+            f"Pedido {tracking_model.purchase_order.order} já foi criado para "
+            f"a nota {xml_import_model.id}; evento não será duplicado"
+        )
+        return
 
     items = xml_import_model.items
     operacao_fiscal = "133" if xml_import_model.same_uf else "192"
@@ -700,6 +745,8 @@ async def order_created(event: OutboxContext) -> None:
         operacao_fiscal=operacao_fiscal,
         estabelecimento=xml_import_model.estabelecimento,
     )
+    if not order:
+        raise RuntimeError("O X3 não retornou o número do pedido criado")
 
     await purchase_order_service.save_purchase_order(
         purchase_order_data=order,
@@ -708,7 +755,8 @@ async def order_created(event: OutboxContext) -> None:
         operacao_fiscal=operacao_fiscal,
     )
     await purchase_order_service.update_lines(
-        tracking_id=tracking_model.id, lines=itens
+        xml_import_id=xml_import_model.id,
+        lines=itens,
     )
     send_reception_event = OutboxEventCreate(
         aggregate_type="tracking_model",

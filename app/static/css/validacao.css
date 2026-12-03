@@ -714,6 +714,73 @@ body {
   cursor: not-allowed;
 }
 
+.manual-association-panel {
+  margin-top: 24px;
+  padding: 20px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-bg);
+}
+
+.manual-association-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.manual-association-header p {
+  color: var(--color-text-secondary);
+  font-size: 0.875rem;
+  margin-top: 4px;
+}
+
+.association-warning {
+  color: var(--color-warning);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.manual-association-table {
+  width: 100%;
+  border-collapse: collapse;
+  background: var(--color-card);
+}
+
+.manual-association-table th,
+.manual-association-table td {
+  border-bottom: 1px solid var(--color-border);
+  padding: 12px;
+  text-align: left;
+}
+
+.manual-association-table th {
+  color: var(--color-text-secondary);
+  font-size: 0.75rem;
+  text-transform: uppercase;
+}
+
+.manual-association-table select {
+  width: 100%;
+  min-width: 260px;
+  padding: 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-card);
+}
+
+.manual-association-table tr.association-missing {
+  background: var(--color-warning-bg);
+}
+
+.manual-association-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 18px;
+}
+
 .order-select-btn {
   padding: 8px 14px;
   border: none;

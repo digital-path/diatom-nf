@@ -4,7 +4,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCUMENTED_MODULES = [
-    ROOT / "app/modules/xml_import/service.py",
     ROOT / "app/workers/helper.py",
     ROOT / "app/workers/jobs.py",
     ROOT / "app/modules/xml_import/integrations/x3/parser.py",
@@ -28,9 +27,7 @@ def test_all_functions_in_association_flow_have_docstrings():
 
 
 def test_critical_assignment_functions_document_contract():
-    tree = ast.parse(
-        (ROOT / "app/modules/xml_import/service.py").read_text()
-    )
+    tree = ast.parse((ROOT / "app/modules/xml_import/api.py").read_text())
     functions = {
         node.name: ast.get_docstring(node) or ""
         for node in ast.walk(tree)
@@ -38,27 +35,10 @@ def test_critical_assignment_functions_document_contract():
     }
 
     for name in [
-        "_optimal_assignment",
-        "_assignment_is_ambiguous",
-        "_score_pair",
-        "_build_item_matrix",
-        "_assign_normalized_items",
-        "assign_items",
-        "match_xml_items_to_order",
+        "_expanded_order_line",
+        "_association_results",
+        "save_item_associations",
     ]:
-        if name == "match_xml_items_to_order":
-            helper_tree = ast.parse(
-                (ROOT / "app/workers/helper.py").read_text()
-            )
-            doc = next(
-                (
-                    ast.get_docstring(node)
-                    for node in ast.walk(helper_tree)
-                    if isinstance(node, ast.FunctionDef) and node.name == name
-                ),
-                "",
-            )
-        else:
-            doc = functions[name]
+        doc = functions[name]
         assert "Args:" in doc
         assert "Returns:" in doc

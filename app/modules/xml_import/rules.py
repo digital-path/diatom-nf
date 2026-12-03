@@ -62,6 +62,7 @@ FRONT_TYPE_MAP = {
 def map_xml_items(xml_import) -> List[XMLItemSchema]:
     return [
         XMLItemSchema(
+            id=getattr(item, "id", None),
             codigo=item.product_code,
             descricao=item.product_description,
             quantidade=item.quantity,
@@ -158,6 +159,15 @@ def map_validacao_response(tracking) -> ValidacaoResponseSchema:
     xml = map_xml(tracking)
     erp = map_erp(tracking)
     can_unlink_order = can_unlink_purchase_order(tracking)
+    operation_in_progress = tracking.status in {
+        FiscalDocumentStatus.PRODUCT_CREATE,
+        FiscalDocumentStatus.ORDER_READY,
+        FiscalDocumentStatus.ORDER_CREATED,
+        FiscalDocumentStatus.RECEPTION_PENDING,
+        FiscalDocumentStatus.RECEPTION_PROCESSING,
+        FiscalDocumentStatus.BILLING_PENDING,
+        FiscalDocumentStatus.BILLING_PROCESSING,
+    }
 
     if tracking.status == FiscalDocumentStatus.ORDER_SELECTION_PENDING:
         return ValidacaoResponseSchema(
@@ -170,6 +180,7 @@ def map_validacao_response(tracking) -> ValidacaoResponseSchema:
                 severity="warning",
             ),
             can_unlink_order=can_unlink_order,
+            operation_in_progress=operation_in_progress,
         )
 
     # 🚨 1. pedido não encontrado
@@ -184,6 +195,7 @@ def map_validacao_response(tracking) -> ValidacaoResponseSchema:
                 severity="info",
             ),
             can_unlink_order=can_unlink_order,
+            operation_in_progress=operation_in_progress,
         )
 
     status_counter = Counter()
@@ -204,6 +216,7 @@ def map_validacao_response(tracking) -> ValidacaoResponseSchema:
                 severity="info",
             ),
             can_unlink_order=can_unlink_order,
+            operation_in_progress=operation_in_progress,
         )
 
     # 🚨 3. traduz para tipos do front
@@ -239,4 +252,5 @@ def map_validacao_response(tracking) -> ValidacaoResponseSchema:
             severity=severity_map[main_type],
         ),
         can_unlink_order=can_unlink_order,
+        operation_in_progress=operation_in_progress,
     )

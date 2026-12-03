@@ -1,6 +1,6 @@
 from decimal import Decimal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class ResponseSchema(BaseModel):
@@ -40,7 +40,32 @@ class PurchaseOrderItemSchema(BaseModel):
     cfop: str | None
 
 
+class ItemAssociationInputSchema(BaseModel):
+    xml_item_id: int
+    order_line: int
+
+
+class ItemAssociationsUpdateSchema(BaseModel):
+    associations: list[ItemAssociationInputSchema]
+
+
+class ItemAssociationResultSchema(BaseModel):
+    xml_item_id: int
+    order_line: int
+    item_reference: str | None = None
+    quantity: Decimal | None = None
+    unit_price: Decimal | None = None
+    score: Decimal | None = None
+    source: str
+
+
 class PurchaseOrderItemsResponseSchema(BaseModel):
     numero_pedido: str
     codigo_fornecedor: str
     items: list[PurchaseOrderItemSchema]
+    suggestions: list[ItemAssociationResultSchema] = Field(default_factory=list)
+    saved_associations: list[ItemAssociationResultSchema] = Field(
+        default_factory=list
+    )
+    ambiguous: bool = False
+    issues: list[dict] = Field(default_factory=list)

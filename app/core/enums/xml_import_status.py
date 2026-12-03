@@ -49,6 +49,7 @@ class TipoAcao(StrEnum):
     NEGOTIATE = "negotiate"
     SEARCH_MANUAL = "search_manual"
     UNLINK_ORDER = "unlink_order"
+    UPDATE_ALL_ITEMS = "update_all_items"
 
 
 PIPELINE_TO_FRONT = {

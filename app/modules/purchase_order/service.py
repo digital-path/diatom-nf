@@ -1,5 +1,4 @@
 from decimal import Decimal
-from typing import Mapping
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import TypeAdapter
@@ -82,7 +81,25 @@ class PurchaseOrderService(BaseService):
         codigo_fornecedor: str,
         operacao_fiscal: str,
         estabelecimento: str,
-    ) -> tuple[str, ERPItemSchema]:
+    ) -> tuple[str, list[ERPItemSchema]]:
+        """
+        Cria o pedido de compra no X3 com os itens da nota.
+
+        Args:
+            items: Itens XML previamente processados em ``ItemMatchResult``.
+            codigo_fornecedor: Código ``BPSNUM`` do fornecedor.
+            operacao_fiscal: Operação fiscal aplicada ao pedido.
+            estabelecimento: Estabelecimento ``POHFCY``.
+
+        Returns:
+            tuple: Número retornado pelo X3 e linhas criadas.
+
+        Efeitos colaterais:
+            Envia o pedido ao X3 e grava arquivos locais de requisição/resposta.
+
+        Observações:
+            Este é o único fluxo de criação de pedido utilizado pelo worker.
+        """
         object_xml = build_ypoh_object_xml(
             bpsnum=codigo_fornecedor,
             lines=items,
@@ -105,8 +122,30 @@ class PurchaseOrderService(BaseService):
         linha = adapter.validate_python(linha_erp)
         return extrair_pohnum(response.text), linha
 
-    async def update_lines(self, tracking_id: int, lines: Mapping[str, str | None]):
-        return await self.repo.update_lines(tracking_id, lines)
+    async def update_lines(
+        self,
+        xml_import_id: int,
+        lines: list[ERPItemSchema],
+    ) -> int:
+        """
+        Atualiza os vínculos locais com as linhas retornadas na criação.
+
+        Args:
+            xml_import_id: ID da nota cujos itens serão vinculados.
+            lines: Linhas confirmadas na resposta do X3.
+
+        Returns:
+            int: Quantidade de vínculos atualizados.
+
+        Efeitos colaterais:
+            Atualiza ``ItemMatchResult`` no banco local.
+
+        Observações:
+            O vínculo é feito pela ordem dos itens XML enviada na criação, não
+            apenas pelo código, pois o mesmo produto pode repetir em várias
+            linhas.
+        """
+        return await self.repo.update_lines(xml_import_id, lines)
 
     async def delete_by_tracking_id(self, tracking_id: int) -> int:
         return await self.repo.delete_by_tracking_id(tracking_id)

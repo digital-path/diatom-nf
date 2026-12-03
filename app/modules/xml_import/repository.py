@@ -108,7 +108,11 @@ class XMLImportRepository(BaseRepository[XMLImportModel]):
         stmt = (
             select(XMLImportModel)
             .where(XMLImportModel.id == id)
-            .options(selectinload(XMLImportModel.items))
+            .options(
+                selectinload(XMLImportModel.items).selectinload(
+                    XMLImportItems.match_result
+                )
+            )
         )
         result = await self.session.execute(stmt)
         return result.scalars().first()
@@ -228,6 +232,76 @@ class MatchResultRepository(BaseRepository[ItemMatchResult]):
         )
         self.session.add(obj)
         return obj
+
+    async def list_by_xml_import(self, xml_import_id: int) -> list[ItemMatchResult]:
+        """
+        Lista associações persistidas de todos os itens de uma nota.
+
+        Args:
+            xml_import_id: ID da nota fiscal.
+
+        Returns:
+            list[ItemMatchResult]: Associações locais ordenadas pelo item.
+        """
+        stmt = (
+            select(ItemMatchResult)
+            .options(selectinload(ItemMatchResult.item))
+            .join(ItemMatchResult.item)
+            .where(XMLImportItems.xml_import_id == xml_import_id)
+            .order_by(ItemMatchResult.item_id)
+        )
+        result = await self.session.execute(stmt)
+        return list(result.scalars().all())
+
+    async def upsert_manual_assignment(
+        self,
+        *,
+        item_id: int,
+        data: "MatchExtra",
+        linha: int,
+    ) -> ItemMatchResult:
+        """
+        Insere ou atualiza uma associação escolhida manualmente.
+
+        Args:
+            item_id: ID do item XML.
+            data: Dados objetivos copiados da linha selecionada do X3.
+            linha: Número bruto da linha no X3.
+
+        Returns:
+            ItemMatchResult: Registro persistido.
+
+        Efeitos colaterais:
+            Cria ou atualiza registro e executa flush.
+
+        Observações:
+            Diferentemente de ``save_match_result``, uma nova escolha do usuário
+            substitui a anterior mesmo quando o código do produto é o mesmo.
+        """
+        stmt = select(ItemMatchResult).where(ItemMatchResult.item_id == item_id)
+        with self.session.no_autoflush:
+            result = await self.session.execute(stmt)
+            model = result.scalars().first()
+
+        values = data.model_dump(
+            exclude={
+                "codigo_fornecedor",
+                "unidade",
+                "valor_total",
+                "valor_total_comparacao",
+                "valor_total_visualizacao",
+            }
+        )
+        values["linha"] = parser_linha_value(str(linha))
+        if model:
+            for key, value in values.items():
+                setattr(model, key, value)
+        else:
+            model = ItemMatchResult(item_id=item_id, **values)
+            self.session.add(model)
+
+        await self.session.flush()
+        return model
 
     async def find_match_result_by_api(
         self,

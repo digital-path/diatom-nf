@@ -158,7 +158,7 @@ async def test_single_high_confidence_order_remains_automatic(monkeypatch):
 
 
 @pytest.mark.anyio
-async def test_similar_candidates_require_manual_selection(monkeypatch):
+async def test_objectively_equivalent_candidates_allow_automatic_selection(monkeypatch):
     matcher = XMLMatcher(client=None, embedding_service=None)
 
     async def normalize(order):
@@ -168,9 +168,8 @@ async def test_similar_candidates_require_manual_selection(monkeypatch):
 
     result = await matcher.match(make_xml(), [make_order("PO001"), make_order("PO002")])
 
-    assert result["tipo"].value == "duvida"
-    assert result["motivo"] == "CANDIDATOS_MUITO_PROXIMOS"
-    assert "pedido" not in result
+    assert result["tipo"].value == "unico"
+    assert result["pedido"].pedido in {"PO001", "PO002"}
 
 
 @pytest.mark.anyio

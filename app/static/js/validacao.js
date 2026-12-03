@@ -10,6 +10,7 @@ var pendingManualOrder = null;
 var manualLinkInFlight = false;
 var orderItemsCache = {};
 var orderDetailsState = {};
+var manualAssociationState = {};
 var orderSelectionState = {
   page: 1,
   pageSize: 25,
@@ -304,9 +305,21 @@ function renderXmlData(xml) {
     '</div>';
 }
 
-function renderErpData(erp, found, selectionRequired) {
+function renderErpData(erp, found, selectionRequired, operationInProgress) {
   var container = document.getElementById('erpData');
   var card = document.getElementById('erpCard');
+
+  if (operationInProgress) {
+    card.classList.remove('not-found');
+    container.innerHTML =
+      '<div class="not-found-icon">' +
+      '<i class="fas fa-spinner fa-spin"></i>' +
+      '</div>' +
+      '<p class="not-found-text">' +
+      escapeHtml((erp && erp.status) || 'Operação em andamento no ERP...') +
+      '</p>';
+    return;
+  }
 
   if (!found || !erp) {
     card.classList.add('not-found');
@@ -727,6 +740,10 @@ function renderUserActions(validationResult, canUnlinkOrder) {
 
     case 'order_selection_required':
       buttonsHtml =
+        '<button class="action-btn create" data-action="create_order" data-requires-confirm="true">' +
+        '<i class="fas fa-plus-circle"></i>' +
+        'Criar novo pedido com os itens do XML' +
+        '</button>' +
         '<button class="action-btn reject" data-action="reject" data-requires-observation="true">' +
         '<i class="fas fa-times-circle"></i>' +
         'Rejeitar XML' +
@@ -809,12 +826,13 @@ function loadValidationData(data) {
   // Validar dados (se o backend não enviar validationResult)
   var validationResult = data.validationResult || validateData(data.xml, data.erp, data.found);
   var selectionRequired = validationResult.type === 'order_selection_required';
+  var operationInProgress = data.operation_in_progress === true;
 
   // Renderizar dados do XML
   renderXmlData(data.xml);
 
   // Renderizar dados do ERP
-  renderErpData(data.erp, data.found, selectionRequired);
+  renderErpData(data.erp, data.found, selectionRequired, operationInProgress);
 
   // Obter o status do ERP (data.erp.status)
   var currentStatus = (data.erp && data.erp.status) ? data.erp.status : null;
@@ -827,7 +845,8 @@ function loadValidationData(data) {
     found: data.found,
     validationResult: validationResult,
     status: currentStatus,
-    canUnlinkOrder: data.can_unlink_order === true
+    canUnlinkOrder: data.can_unlink_order === true,
+    operationInProgress: operationInProgress
   };
 
   // Renderizar componentes
@@ -841,7 +860,10 @@ function loadValidationData(data) {
   var userActionsSection = document.getElementById('userActionsSection');
   userActionsSection.classList.add('hidden');
   userActionsSection.classList.remove('visible');
-  if (currentStatus && isAutomaticStatus(currentStatus)) {
+  if (
+    currentValidationData.operationInProgress ||
+    (currentStatus && isAutomaticStatus(currentStatus))
+  ) {
     // Esconder seção "Ação Requerida" para status automáticos
   } else {
     // Mostrar seção "Ação Requerida" para status que requerem intervenção
@@ -1272,6 +1294,12 @@ function renderOrderItemsComparison(index, orderData, xmlItems) {
   if (!container) return;
 
   var x3Items = orderData?.items || [];
+  var associationEditor = renderManualAssociationEditor(
+    index,
+    orderData,
+    xmlItems,
+    x3Items
+  );
   container.innerHTML =
     '<div class="order-items-panel-header">' +
     '<div><strong>Comparação dos produtos</strong>' +
@@ -1289,7 +1317,220 @@ function renderOrderItemsComparison(index, orderData, xmlItems) {
     '<h4><i class="fas fa-database"></i> Itens do pedido (X3)</h4>' +
     orderItemsTable(x3Items, 'x3', xmlItems) +
     '</section>' +
-    '</div>';
+    '</div>' +
+    associationEditor;
+
+  bindManualAssociationControls(index, orderData);
+}
+
+/**
+ * Monta o editor de associação manual XML × X3.
+ *
+ * As sugestões e associações salvas vêm do backend. O editor apenas permite
+ * revisar a decisão, sem recalcular critérios localmente.
+ *
+ * @param {number} index Índice do pedido na listagem.
+ * @param {Object} orderData Resposta de itens do pedido.
+ * @param {Array<Object>} xmlItems Itens da nota.
+ * @param {Array<Object>} x3Items Linhas disponíveis do pedido.
+ * @returns {string} HTML do editor.
+ */
+function renderManualAssociationEditor(index, orderData, xmlItems, x3Items) {
+  var cacheKey = orderItemsCacheKey(orderData.numero_pedido);
+  var state = manualAssociationState[cacheKey] || {};
+  var suggested = {};
+  var saved = {};
+  (orderData.suggestions || []).forEach(function (item) {
+    suggested[item.xml_item_id] = item.order_line;
+  });
+  (orderData.saved_associations || []).forEach(function (item) {
+    saved[item.xml_item_id] = item.order_line;
+  });
+
+  var rows = (xmlItems || []).map(function (item) {
+    var selected = state[item.id];
+    if (selected === undefined) selected = saved[item.id];
+    if (selected === undefined) selected = suggested[item.id];
+    var options = '<option value="">Sem associação</option>' + x3Items.map(function (line) {
+      var lineTotal = orderItemLineTotal(line, true).value;
+      var description = line.descricao || 'Linha X3';
+      var label = 'Linha ' + line.linha + ' · ' + description +
+        ' · Qtd ' + line.quantidade +
+        ' · ' + (line.valor_unitario == null
+          ? 'valor N/A'
+          : formatCurrency(Number(line.valor_unitario))) +
+        (lineTotal == null ? '' : ' · Total ' + formatCurrency(lineTotal));
+      return '<option value="' + escapeHtml(line.linha) + '"' +
+        (Number(selected) === Number(line.linha) ? ' selected' : '') + '>' +
+        escapeHtml(label) + '</option>';
+    }).join('');
+
+    return '<tr class="' + (selected ? '' : 'association-missing') + '">' +
+      '<td>' + escapeHtml(item.descricao || 'Sem descrição') +
+      '<span class="order-item-meta">ID ' + escapeHtml(item.id || '—') +
+      ' · Qtd ' + escapeHtml(item.quantidade ?? '—') +
+      ' · ' + escapeHtml(item.unidade || 'N/A') + '</span></td>' +
+      '<td><select class="manual-association-select" data-xml-item-id="' +
+      escapeHtml(item.id) + '">' + options + '</select></td>' +
+      '</tr>';
+  }).join('');
+
+  return '<div class="manual-association-panel" data-association-index="' +
+    index + '">' +
+    '<div class="manual-association-header">' +
+    '<div><strong>Associação manual dos itens</strong>' +
+    '<p>As sugestões vêm do matcher global. Ajuste quando necessário.</p></div>' +
+    (orderData.ambiguous
+      ? '<span class="association-warning"><i class="fas fa-triangle-exclamation"></i> Associação ambígua</span>'
+      : '') +
+    '</div>' +
+    '<div class="table-container"><table class="manual-association-table">' +
+    '<thead><tr><th>Produto XML</th><th>Linha X3 selecionada</th></tr></thead>' +
+    '<tbody>' + rows + '</tbody></table></div>' +
+    '<div class="manual-association-actions">' +
+    '<button type="button" class="action-btn save-association">' +
+    '<i class="fas fa-floppy-disk"></i> Salvar associações</button>' +
+    '<button type="button" class="action-btn accept confirm-associations">' +
+    '<i class="fas fa-check"></i> Confirmar pedido</button>' +
+    '<button type="button" class="action-btn unlink update-all-items">' +
+    '<i class="fas fa-rotate"></i> Atualizar todos os itens do pedido com os dados do XML</button>' +
+    '</div></div>';
+}
+
+/**
+ * Liga os controles do editor de associação do pedido.
+ *
+ * @param {number} index Índice do pedido.
+ * @param {Object} orderData Dados do pedido e sugestões.
+ * @returns {void}
+ */
+function bindManualAssociationControls(index, orderData) {
+  var panel = document.querySelector(
+    '[data-association-index="' + index + '"]'
+  );
+  if (!panel || typeof panel.querySelectorAll !== 'function') return;
+  var cacheKey = orderItemsCacheKey(orderData.numero_pedido);
+  manualAssociationState[cacheKey] = manualAssociationState[cacheKey] || {};
+
+  panel.querySelectorAll('.manual-association-select').forEach(function (select) {
+    select.addEventListener('change', function () {
+      var xmlItemId = select.getAttribute('data-xml-item-id');
+      var selectedLine = select.value;
+      var duplicate = false;
+      panel.querySelectorAll('.manual-association-select').forEach(function (other) {
+        if (other !== select && selectedLine && other.value === selectedLine) {
+          duplicate = true;
+        }
+      });
+      if (duplicate) {
+        select.value = '';
+        showToast(
+          'warning',
+          'Linha já utilizada',
+          'Cada linha do pedido pode ser associada a apenas um item XML.'
+        );
+        delete manualAssociationState[cacheKey][xmlItemId];
+        return;
+      }
+      if (selectedLine) {
+        manualAssociationState[cacheKey][xmlItemId] = Number(selectedLine);
+      } else {
+        delete manualAssociationState[cacheKey][xmlItemId];
+      }
+    });
+  });
+
+  var saveButton = panel.querySelector('.save-association');
+  saveButton.addEventListener('click', function () {
+    saveManualAssociations(index, orderData);
+  });
+  panel.querySelector('.confirm-associations').addEventListener(
+    'click',
+    function () {
+      saveManualAssociations(index, orderData, function () {
+        pendingManualOrder = Object.assign({}, orderData, {
+          numero: orderData.numero_pedido
+        });
+        currentAction = 'search_manual';
+        showModal('search_manual');
+      });
+    }
+  );
+  panel.querySelector('.update-all-items').addEventListener('click', function () {
+    pendingManualOrder = Object.assign({}, orderData, {
+      numero: orderData.numero_pedido
+    });
+    currentAction = 'update_all_items';
+    showModal('update_all_items');
+  });
+}
+
+/**
+ * Persiste as associações escolhidas no editor.
+ *
+ * Args:
+ *   index: Índice do pedido na listagem.
+ *   orderData: Dados do pedido.
+ *   onSuccess: Callback executado após persistência bem-sucedida.
+ */
+function saveManualAssociations(index, orderData, onSuccess) {
+  var panel = document.querySelector(
+    '[data-association-index="' + index + '"]'
+  );
+  if (!panel) return;
+  var associations = [];
+  var incomplete = false;
+  panel.querySelectorAll('.manual-association-select').forEach(function (select) {
+    if (!select.value) incomplete = true;
+    associations.push({
+      xml_item_id: Number(select.getAttribute('data-xml-item-id')),
+      order_line: Number(select.value)
+    });
+  });
+  if (incomplete) {
+    showToast(
+      'warning',
+      'Associação incompleta',
+      'Associe todos os itens da nota antes de salvar.'
+    );
+    return;
+  }
+
+  var buttons = panel.querySelectorAll('button');
+  buttons.forEach(function (button) { button.disabled = true; });
+  fetch(
+    '/api/v1/xml/validacao/' + encodeURIComponent(currentXmlId) +
+    '/purchase-orders/' + encodeURIComponent(orderData.numero_pedido) +
+    '/item-associations',
+    {
+      method: 'PUT',
+      headers: {
+        'Accept': 'application/json',
+        'Content-Type': 'application/json'
+      },
+      credentials: 'same-origin',
+      body: JSON.stringify({ associations: associations })
+    }
+  )
+    .then(function (response) {
+      return response.json().catch(function () { return null; })
+        .then(function (data) {
+          if (!response.ok) {
+            throw new Error(extractApiError(data, response));
+          }
+          return data;
+        });
+    })
+    .then(function (data) {
+      showToast('success', 'Associações salvas', data.message || 'Vínculos atualizados.');
+      if (typeof onSuccess === 'function') onSuccess();
+    })
+    .catch(function (error) {
+      showToast('error', 'Erro', error.message || 'Não foi possível salvar as associações.');
+    })
+    .finally(function () {
+      buttons.forEach(function (button) { button.disabled = false; });
+    });
 }
 
 function showPreviousOrderPage() {
@@ -1330,6 +1571,9 @@ function showModal(action) {
   message.textContent = config.message;
   details.innerHTML = config.details;
   confirmBtn.className = 'modal-btn confirm ' + (config.confirmType || '');
+  confirmBtn.innerHTML = config.confirmLabel
+    ? '<i class="fas fa-check"></i> ' + escapeHtml(config.confirmLabel)
+    : '<i class="fas fa-check"></i> Confirmar';
 
   overlay.classList.add('active');
 }
@@ -1485,6 +1729,31 @@ function getModalConfig(action) {
         '<span class="detail-label">Pedido que será desassociado</span>' +
         '<span class="detail-value">' + escapeHtml(data?.erp?.numero || 'N/A') + '</span>' +
         '</div>'
+    },
+    update_all_items: {
+      type: 'warning',
+      title: 'Substituir todos os itens do pedido',
+      message: (
+        'Você está prestes a substituir todos os itens do pedido ' +
+        (pendingManualOrder?.numero || 'selecionado') +
+        ' pelos itens desta nota fiscal. As linhas atuais que não fizerem ' +
+        'parte da nova composição serão removidas do Sage X3.'
+      ),
+      confirmType: 'warning',
+      confirmLabel: 'Confirmar atualização completa',
+      details:
+        '<div class="detail-row">' +
+        '<span class="detail-label">Pedido</span>' +
+        '<span class="detail-value">' + escapeHtml(pendingManualOrder?.numero || 'N/A') + '</span>' +
+        '</div>' +
+        '<div class="detail-row">' +
+        '<span class="detail-label">Itens da nota</span>' +
+        '<span class="detail-value">' + (data?.xml?.itens?.length || 0) + '</span>' +
+        '</div>' +
+        '<div class="detail-row">' +
+        '<span class="detail-label">Atenção</span>' +
+        '<span class="detail-value">A remoção só ocorre após os novos itens serem confirmados.</span>' +
+        '</div>'
     }
   };
 
@@ -1573,7 +1842,8 @@ function mapTipoAcao(action) {
     request_review: 'revisao',
     negotiate: 'negociacao',
     search_manual: 'vinculacao_manual',
-    unlink_order: 'desassociacao_pedido'
+    unlink_order: 'desassociacao_pedido',
+    update_all_items: 'atualizacao_completa'
   };
 
   return map[action] || 'acao_generica';
@@ -1584,6 +1854,8 @@ function executeAction(action, observation) {
   var payload = buildPayload(action, {
     observacao: observation
   });
+  var actionButtons = document.querySelectorAll('.action-btn');
+  actionButtons.forEach(function (button) { button.disabled = true; });
   // Preparar payload
   // var payload = {
   //   action: action,
@@ -1600,11 +1872,12 @@ function executeAction(action, observation) {
     partial_accept: { title: 'Aceite Parcial', msg: 'Itens disponíveis foram aceitos.' },
     accept_with_diff: { title: 'Aceito com Divergência', msg: 'Nota aceita com ajuste de quantidade.' },
     accept_new_values: { title: 'Valores Atualizados', msg: 'Pedido atualizado com novos valores.' },
-    create_order: { title: 'Pedido Criado', msg: 'Novo pedido criado no ERP.' },
+    create_order: { title: 'Criação Iniciada', msg: 'A criação do pedido foi iniciada no ERP.' },
     request_review: { title: 'Revisão Solicitada', msg: 'Solicitação de revisão enviada.' },
     negotiate: { title: 'Negociação Solicitada', msg: 'Solicitação de negociação enviada.' },
     search_manual: { title: 'Pedido Vinculado', msg: 'Pedido vinculado manualmente com sucesso.' },
-    unlink_order: { title: 'Pedido Desassociado', msg: 'A nota voltou para seleção manual de pedido.' }
+    unlink_order: { title: 'Pedido Desassociado', msg: 'A nota voltou para seleção manual de pedido.' },
+    update_all_items: { title: 'Atualização Iniciada', msg: 'A substituição completa dos itens foi iniciada.' }
   };
 
   sendAction(action, payload)
@@ -1622,7 +1895,7 @@ function executeAction(action, observation) {
         window.onValidationAction(payload);
       }
 
-      if (action === 'unlink_order') {
+      if (action === 'unlink_order' || action === 'create_order' || action === 'update_all_items') {
         setTimeout(function () {
           initValidation(currentXmlId);
         }, 600);
@@ -1631,6 +1904,9 @@ function executeAction(action, observation) {
     .catch(function (error) {
       console.error('Erro ao executar ação:', error);
       showToast('error', 'Erro', error.message || 'Não foi possível executar a ação.');
+    })
+    .finally(function () {
+      actionButtons.forEach(function (button) { button.disabled = false; });
     });
 }
 
@@ -1705,7 +1981,8 @@ function buildPayload(action, extraData) {
     action: action,
     xmlId: Number(currentXmlId),
     numeroNotaFiscal: currentValidationData?.xml?.numero || null,
-    numeroPedido: extraData?.numeroPedido || currentValidationData?.erp?.numero || null,
+    numeroPedido: extraData?.numeroPedido || pendingManualOrder?.numero ||
+      currentValidationData?.erp?.numero || null,
     tipoAcao: mapTipoAcao(action),
     observacao: extraData?.observacao || null
   };

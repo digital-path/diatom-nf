@@ -1203,6 +1203,7 @@ self.tolerancia_valor_total <= 0
             "valor_total": valor_total,
             "unidade": self._normalizar_unidade(value("unidade")),
             "cfop": re.sub(r"\s+", "", str(value("codigo_fiscal") or "")),
+            "item_referencia": value("item_referencia"),
             "linha": value("linha"),
             "generico": self.is_generic_description(descricao_norm),
         }
@@ -2575,6 +2576,45 @@ class MatchResultService(BaseService):
     async def save_match_result(self, item_id: int, data: MatchExtra):
 
         return await self.repo.save_match_result(item_id, data)
+
+    async def list_by_xml_import(self, xml_import_id: int):
+        """
+        Lista as associações manuais ou automáticas já persistidas.
+
+        Args:
+            xml_import_id: ID da nota fiscal.
+
+        Returns:
+            list[ItemMatchResult]: Associações encontradas.
+        """
+        return await self.repo.list_by_xml_import(xml_import_id)
+
+    async def save_manual_assignment(
+        self,
+        *,
+        item_id: int,
+        data: MatchExtra,
+        linha: int,
+    ):
+        """
+        Persiste uma associação escolhida pelo usuário.
+
+        Args:
+            item_id: ID do item XML.
+            data: Dados objetivos da linha X3.
+            linha: Número bruto ``POPLIN``.
+
+        Returns:
+            ItemMatchResult: Registro atualizado.
+
+        Efeitos colaterais:
+            Grava no banco local.
+        """
+        return await self.repo.upsert_manual_assignment(
+            item_id=item_id,
+            data=data,
+            linha=linha,
+        )
 
 
 
