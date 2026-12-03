@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 from app.core.config import settings
 from app.core.integrations.x3 import X3HttpClient
+from app.core.logging import logger
 from app.modules.xml_import.integrations.x3.http.client import (
     get_order_by_bps_num,
     request_get_order_by_cnpj_fornecedor,
@@ -53,13 +54,57 @@ async def get_order_by_cnpj_fornecedor(
     client: X3HttpClient,
     *,
     page_size: int = settings.purchase_order_max_page_size,
+    max_pages: int = 1000,
 ) -> list[Pedidos]:
-    page = await get_purchase_orders_page(
-        cnpj_fornecedor=cnpj_fornecedor,
-        client=client,
-        page_size=page_size,
+    """Return every supplier order across all cursor pages from YVSPYT2."""
+    if max_pages < 1:
+        raise ValueError("max_pages deve ser positivo")
+
+    orders_by_key: dict[tuple[str, str], Pedidos] = {}
+    cursor = None
+    seen_cursors: set[str] = set()
+
+    for page_number in range(1, max_pages + 1):
+        page = await get_purchase_orders_page(
+            cnpj_fornecedor=cnpj_fornecedor,
+            client=client,
+            page_size=page_size,
+            cursor=cursor,
+        )
+        new_orders = 0
+        for order in page.orders:
+            key = (order.codigo_fornecedor, order.pedido)
+            if key in orders_by_key:
+                continue
+            orders_by_key[key] = order
+            new_orders += 1
+
+        logger.info(
+            "Consulta de pedidos do fornecedor | cnpj={} pagina={} "
+            "recebidos={} novos={} acumulados={} total_x3={} proximo_cursor={}".format(
+                cnpj_fornecedor,
+                page_number,
+                len(page.orders),
+                new_orders,
+                len(orders_by_key),
+                page.total_results,
+                page.next_cursor,
+            )
+        )
+
+        if not page.next_cursor:
+            return list(orders_by_key.values())
+        if page.next_cursor in seen_cursors:
+            raise ValueError(
+                "A paginação de pedidos do X3 não avançou "
+                f"(cursor repetido: {page.next_cursor})"
+            )
+        seen_cursors.add(page.next_cursor)
+        cursor = page.next_cursor
+
+    raise ValueError(
+        f"A listagem de pedidos do fornecedor excedeu {max_pages} páginas"
     )
-    return page.orders
 
 
 async def get_purchase_orders_page(

@@ -565,6 +565,7 @@ class XMLMatcher:
         descricao = getattr(item, "product_description", None)
         descricao_norm = self._normalizar_texto(descricao or "")
         return {
+            "item_id": getattr(item, "id", None),
             "descricao": descricao_norm,
             "descricao_original": descricao or "",
             "quantidade": quantidade,
@@ -607,6 +608,9 @@ class XMLMatcher:
 
     def _normalizar_nf(self, xml):
         return {
+            "xml_import_id": getattr(xml, "id", None),
+            "numero_nfe": getattr(xml, "numero_nfe", None),
+            "cnpj_emissor": getattr(xml, "cnpj_emissor", None),
             "fornecedor": xml.codigo_fornecedor,
             "valor": _as_decimal(xml.valor_total_nfe, Decimal(0)),
             "data": getattr(xml, "data_emissao", None) or xml.created_at,
@@ -662,34 +666,130 @@ class XMLMatcher:
         cfops = {item.get("cfop") for item in nf["itens"]}
         return None not in cfops and "" not in cfops and cfops <= self.consumption_cfops
 
+    def _log_consumption_diagnostic(self, nf: dict) -> tuple[bool, str]:
+        cfops_por_item = [
+            {
+                "item_id": item.get("item_id"),
+                "cfop": item.get("cfop") or None,
+            }
+            for item in nf.get("itens", [])
+        ]
+        encontrados = {
+            item["cfop"] for item in cfops_por_item if item["cfop"] is not None
+        }
+        nao_configurados = sorted(encontrados - self.consumption_cfops)
+        possui_ausente = any(item["cfop"] is None for item in cfops_por_item)
+
+        if not self.consumption_cfops:
+            motivo = "SEM_CFOPS_CONFIGURADOS"
+        elif not nf.get("itens"):
+            motivo = "NOTA_SEM_ITENS"
+        elif possui_ausente:
+            motivo = "CFOP_AUSENTE_NO_XML"
+        elif nao_configurados:
+            motivo = "CFOP_NAO_CONFIGURADO"
+        else:
+            motivo = "TODOS_CFOPS_CONFIGURADOS"
+
+        ativa = motivo == "TODOS_CFOPS_CONFIGURADOS"
+        logger.info(
+            "Diagnóstico de uso e consumo | xml_id={} numero_nfe={} "
+            "cnpj_emissor={} fornecedor={} cfops_por_item={} "
+            "cfops_configurados={} cfops_nao_configurados={} regra_ativa={} "
+            "motivo={} valor_total_nfe={}".format(
+                nf.get("xml_import_id"),
+                nf.get("numero_nfe"),
+                nf.get("cnpj_emissor"),
+                nf.get("fornecedor"),
+                cfops_por_item,
+                sorted(self.consumption_cfops),
+                nao_configurados,
+                ativa,
+                motivo,
+                self._valor_monetario(nf.get("valor")),
+            )
+        )
+        return ativa, motivo
+
     def uses_consumption_rule(self, xml) -> bool:
-        return self._is_uso_consumo(self._normalizar_nf(xml))
+        ativa, _ = self._log_consumption_diagnostic(self._normalizar_nf(xml))
+        return ativa
 
     def _match_uso_consumo(
-        self, nf: dict, pedidos_filtrados: list
+        self,
+        nf: dict,
+        pedidos_filtrados: list,
+        *,
+        regra_ativa: bool | None = None,
     ) -> dict | None:
-        if not self._is_uso_consumo(nf):
+        if regra_ativa is None:
+            regra_ativa = self._is_uso_consumo(nf)
+        if not regra_ativa:
             return None
 
         valor_nf = self._valor_monetario(nf.get("valor"))
-        exatos = [
-            pedido
-            for pedido in pedidos_filtrados
-            if self._valor_monetario(pedido.valor) == valor_nf
-        ]
+        exatos = []
+        for pedido in pedidos_filtrados:
+            valor_pedido = self._valor_monetario(pedido.valor)
+            igual = valor_pedido == valor_nf
+            log_candidate = logger.info if igual else logger.debug
+            log_candidate(
+                "Candidato de uso e consumo | nota={} pedido={} fornecedor={} "
+                "valor_x3_ttnfe={} valor_normalizado={} valor_nota={} "
+                "igualdade_exata={}".format(
+                    nf.get("numero_nfe"),
+                    pedido.pedido,
+                    pedido.codigo_fornecedor,
+                    pedido.valor,
+                    valor_pedido,
+                    valor_nf,
+                    igual,
+                )
+            )
+            if igual:
+                exatos.append(pedido)
+
+        logger.info(
+            "Comparação de uso e consumo concluída | nota={} valor_nota={} "
+            "candidatos_avaliados={} candidatos_exatos={}".format(
+                nf.get("numero_nfe"),
+                valor_nf,
+                len(pedidos_filtrados),
+                len(exatos),
+            )
+        )
 
         if not exatos:
-            logger.info(
-                "Regra de uso e consumo não aplicada: nenhum pedido do "
-                "fornecedor possui valor total {}.".format(valor_nf)
+            logger.warning(
+                "PEDIDO_USO_CONSUMO_SEM_VALOR_EXATO | nota={} fornecedor={} "
+                "valor_nota={} candidatos_avaliados={}".format(
+                    nf.get("numero_nfe"),
+                    nf.get("fornecedor"),
+                    valor_nf,
+                    len(pedidos_filtrados),
+                )
             )
-            return None
+            return {
+                "tipo": TipoPedido.DUVIDA,
+                "motivo": "PEDIDO_USO_CONSUMO_SEM_VALOR_EXATO",
+                "modo_associacao": TipoAssociacao.USO_CONSUMO,
+                "confianca": Decimal(0),
+                "margem": Decimal(0),
+                "candidatos_avaliados": len(pedidos_filtrados),
+                "scores": {
+                    "valor": Decimal(0),
+                    "itens": None,
+                    "linhas": None,
+                },
+            }
 
         if len(exatos) > 1:
             pedidos = [pedido.pedido for pedido in exatos]
             logger.warning(
-                "Regra de uso e consumo ambígua para valor {}: pedidos={}. "
-                "Seleção manual necessária.".format(valor_nf, pedidos)
+                "PEDIDO_USO_CONSUMO_AMBIGUO | nota={} valor={} pedidos={} | "
+                "Seleção manual necessária.".format(
+                    nf.get("numero_nfe"), valor_nf, pedidos
+                )
             )
             return {
                 "tipo": TipoPedido.DUVIDA,
@@ -703,8 +803,12 @@ class XMLMatcher:
 
         pedido = exatos[0]
         logger.info(
-            "Regra de uso e consumo aplicada: pedido={} valor={}.".format(
-                pedido.pedido, valor_nf
+            "ASSOCIAÇÃO AUTOMÁTICA POR USO E CONSUMO | nota={} pedido={} "
+            "fornecedor={} valor={}".format(
+                nf.get("numero_nfe"),
+                pedido.pedido,
+                pedido.codigo_fornecedor,
+                valor_nf,
             )
         )
         return {
@@ -1119,6 +1223,7 @@ class XMLMatcher:
 
     async def match(self, xml, pedidos):
         nf = self._normalizar_nf(xml)
+        regra_uso_consumo_ativa, _ = self._log_consumption_diagnostic(nf)
 
         pedidos_filtrados = [
             p for p in pedidos if p.codigo_fornecedor == xml.codigo_fornecedor
@@ -1132,7 +1237,11 @@ class XMLMatcher:
                 f"{xml.codigo_fornecedor}: {fornecedores_ignorados}"
             )
 
-        resultado_uso_consumo = self._match_uso_consumo(nf, pedidos_filtrados)
+        resultado_uso_consumo = self._match_uso_consumo(
+            nf,
+            pedidos_filtrados,
+            regra_ativa=regra_uso_consumo_ativa,
+        )
         if resultado_uso_consumo:
             return resultado_uso_consumo
 

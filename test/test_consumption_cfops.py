@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 from decimal import ROUND_HALF_UP, Decimal
 from types import SimpleNamespace
+from xml.etree import ElementTree as ET
 
 import pytest
 from fastapi import HTTPException
@@ -15,8 +16,11 @@ from app.modules.application_settings.service import (
     InvalidConsumptionCfopError,
     normalize_consumption_cfops,
 )
+from app.modules.xml_import.handlers.nfe.handler import NFe55
+from app.modules.xml_import.integrations.x3.http import query as order_query
 from app.modules.xml_import.integrations.x3.parser import Pedidos
-from app.modules.xml_import.model import ItemMatchResult
+from app.modules.xml_import.model import ItemMatchResult, XMLImportItems
+from app.modules.xml_import import service as xml_import_service
 from app.modules.xml_import.service import XMLMatcher
 from app.workers import jobs
 from app.workers.helper import order_lines_total, reconcile_order_lines
@@ -61,14 +65,104 @@ def consumption_items(cfop="1556"):
     ]
 
 
-def make_xml(items=None, total="1500.00", supplier="FOR001"):
+def make_xml(
+    items=None,
+    total="1500.00",
+    supplier="FOR001",
+    *,
+    xml_id=1,
+    numero_nfe="56559",
+    cnpj_emissor="15207513000145",
+):
     return SimpleNamespace(
+        id=xml_id,
+        numero_nfe=numero_nfe,
+        cnpj_emissor=cnpj_emissor,
         codigo_fornecedor=supplier,
         valor_total_nfe=Decimal(str(total)),
         data_emissao=None,
         created_at=datetime(2026, 12, 1, tzinfo=timezone.utc),
         items=items or consumption_items(),
     )
+
+
+def build_nfe_xml(cfop="1556", *, missing_cfop_index: int | None = None):
+    root = ET.Element("nfeProc")
+    nfe = ET.SubElement(root, "NFe")
+    inf_nfe = ET.SubElement(nfe, "infNFe", {"Id": "NFe" + "1" * 44})
+    ide = ET.SubElement(inf_nfe, "ide")
+    ET.SubElement(ide, "mod").text = "55"
+    ET.SubElement(ide, "nNF").text = "56559"
+    ET.SubElement(ide, "serie").text = "1"
+    ET.SubElement(ide, "dhEmi").text = "2026-12-01T10:00:00-03:00"
+
+    emit = ET.SubElement(inf_nfe, "emit")
+    ET.SubElement(emit, "CNPJ").text = "15207513000145"
+    ET.SubElement(emit, "xNome").text = "FORNECEDOR TESTE"
+    emit_address = ET.SubElement(emit, "enderEmit")
+    ET.SubElement(emit_address, "UF").text = "SP"
+
+    dest = ET.SubElement(inf_nfe, "dest")
+    ET.SubElement(dest, "CNPJ").text = "43338797000144"
+    ET.SubElement(dest, "xNome").text = "DESTINATARIO TESTE"
+    dest_address = ET.SubElement(dest, "enderDest")
+    ET.SubElement(dest_address, "UF").text = "SP"
+
+    products = [
+        ("P1", "PRODUTO 1", "73182200", "3", "100.00", "300.00"),
+        ("P2", "PRODUTO 2", "39174090", "3", "150.00", "450.00"),
+        ("P3", "PRODUTO 3", "27101932", "5", "50.00", "250.00"),
+        ("P4", "PRODUTO 4", "32141010", "5", "100.00", "500.00"),
+    ]
+    for index, (code, description, ncm, quantity, price, total) in enumerate(
+        products, start=1
+    ):
+        det = ET.SubElement(inf_nfe, "det", {"nItem": str(index)})
+        prod = ET.SubElement(det, "prod")
+        ET.SubElement(prod, "cProd").text = code
+        ET.SubElement(prod, "cEAN").text = "SEM GTIN"
+        ET.SubElement(prod, "xProd").text = description
+        ET.SubElement(prod, "NCM").text = ncm
+        if index != missing_cfop_index:
+            ET.SubElement(prod, "CFOP").text = cfop
+        ET.SubElement(prod, "uCom").text = "UN"
+        ET.SubElement(prod, "qCom").text = quantity
+        ET.SubElement(prod, "vUnCom").text = price
+        ET.SubElement(prod, "vProd").text = total
+
+    total = ET.SubElement(inf_nfe, "total")
+    icms_total = ET.SubElement(total, "ICMSTot")
+    ET.SubElement(icms_total, "vNF").text = "1500.00"
+
+    prot_nfe = ET.SubElement(root, "protNFe")
+    inf_prot = ET.SubElement(prot_nfe, "infProt")
+    ET.SubElement(inf_prot, "chNFe").text = "1" * 44
+    return ET.tostring(root, encoding="unicode")
+
+
+def make_real_nfe_model(cfop="1556", *, missing_cfop_index: int | None = None):
+    handler = NFe55(
+        build_nfe_xml(cfop, missing_cfop_index=missing_cfop_index).encode()
+    )
+    assert handler.can_handle()
+    schema = handler.extract()
+    items = []
+    for index, schema_item in enumerate(schema.itens, start=1):
+        item = XMLImportItems.from_extracted_data(schema_item, xml_import_id=1)
+        item.id = index
+        items.append(item)
+
+    xml_model = SimpleNamespace(
+        id=1,
+        numero_nfe=schema.numero_nfe,
+        cnpj_emissor=schema.cnpj_emissor,
+        codigo_fornecedor="BR00001344",
+        valor_total_nfe=schema.valor_total_nfe,
+        data_emissao=schema.data_emissao,
+        created_at=datetime(2026, 12, 1, tzinfo=timezone.utc),
+        items=items,
+    )
+    return xml_model, schema
 
 
 def make_order(number="PO001", value="1500.00", supplier="FOR001"):
@@ -124,6 +218,67 @@ async def test_consumption_rule_matches_exact_total_without_item_validation(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("cfop", ["1556", "2556", "1407"])
+async def test_real_nfe_extraction_reaches_consumption_match(monkeypatch, cfop):
+    xml, schema = make_real_nfe_model(cfop)
+    assert all(item.codigo_cfop == cfop for item in xml.items)
+    assert schema.valor_total_nfe == Decimal("1500.00")
+
+    matcher = XMLMatcher(client=None, consumption_cfops=[cfop])
+
+    async def must_not_load_order_items(order):
+        raise AssertionError("Itens do pedido não devem ser consultados")
+
+    monkeypatch.setattr(matcher, "_normalizar_pedido", must_not_load_order_items)
+    order = make_order(
+        number="C00061596",
+        value="1500.00",
+        supplier="BR00001344",
+    )
+
+    result = await matcher.match(xml, [order])
+
+    assert result["tipo"] == TipoPedido.UNICO
+    assert result["modo_associacao"] == TipoAssociacao.USO_CONSUMO
+    assert result["motivo"] == "MATCH_USO_CONSUMO_VALOR_EXATO"
+    assert result["pedido"] == order
+
+
+@pytest.mark.anyio
+async def test_missing_xml_cfop_does_not_activate_consumption_rule(monkeypatch):
+    xml, _ = make_real_nfe_model("1556", missing_cfop_index=2)
+    assert xml.items[1].codigo_cfop is None
+    matcher = XMLMatcher(client=None, consumption_cfops=["1556"])
+
+    async def normalize(order):
+        return {
+            "fornecedor": "BR00001344",
+            "valor": Decimal("1500.00"),
+            "data": datetime(2026, 12, 1, tzinfo=timezone.utc),
+            "itens": [
+                {
+                    "descricao": "MATERIAL DIVERSO",
+                    "quantidade": Decimal(1),
+                    "preco_unitario": Decimal("1500.00"),
+                    "valor_total": Decimal("1500.00"),
+                    "unidade": "UN",
+                }
+            ],
+            "raw": order,
+        }
+
+    monkeypatch.setattr(matcher, "_normalizar_pedido", normalize)
+
+    result = await matcher.match(
+        xml,
+        [make_order(value="1500.00", supplier="BR00001344")],
+    )
+
+    assert result.get("modo_associacao") != TipoAssociacao.USO_CONSUMO
+    assert result["motivo"] != "MATCH_USO_CONSUMO_VALOR_EXATO"
+
+
+@pytest.mark.anyio
 async def test_unconfigured_cfop_keeps_conventional_logic(monkeypatch):
     matcher = XMLMatcher(client=None, consumption_cfops=["2556"])
     xml = make_xml(consumption_items("1556"))
@@ -157,15 +312,44 @@ async def test_one_cent_difference_does_not_use_consumption_rule(monkeypatch):
     matcher = XMLMatcher(client=None, consumption_cfops=["1556"])
     xml = make_xml(total="1500.00")
 
-    async def normalize(order):
-        return normalized_order([], value="1500.01")
+    async def must_not_load_order_items(order):
+        raise AssertionError("Itens do pedido não devem ser consultados")
 
-    monkeypatch.setattr(matcher, "_normalizar_pedido", normalize)
+    monkeypatch.setattr(matcher, "_normalizar_pedido", must_not_load_order_items)
 
     result = await matcher.match(xml, [make_order(value="1500.01")])
 
     assert result["tipo"] == TipoPedido.DUVIDA
-    assert result.get("modo_associacao") != TipoAssociacao.USO_CONSUMO
+    assert result["modo_associacao"] == TipoAssociacao.USO_CONSUMO
+    assert result["motivo"] == "PEDIDO_USO_CONSUMO_SEM_VALOR_EXATO"
+
+
+@pytest.mark.anyio
+async def test_consumption_without_exact_value_does_not_fallback_to_confidence(
+    monkeypatch,
+):
+    matcher = XMLMatcher(client=None, consumption_cfops=["1556"])
+
+    async def must_not_calculate_conventional_score(order):
+        raise AssertionError(
+            "A modalidade de uso e consumo não pode cair no score convencional"
+        )
+
+    monkeypatch.setattr(
+        matcher,
+        "_normalizar_pedido",
+        must_not_calculate_conventional_score,
+    )
+
+    result = await matcher.match(
+        make_xml(total="1500.00"),
+        [make_order(value="1499.99")],
+    )
+
+    assert result["tipo"] == TipoPedido.DUVIDA
+    assert result["motivo"] == "PEDIDO_USO_CONSUMO_SEM_VALOR_EXATO"
+    assert result["modo_associacao"] == TipoAssociacao.USO_CONSUMO
+    assert "pedido" not in result
 
 
 @pytest.mark.anyio
@@ -202,8 +386,9 @@ async def test_consumption_rule_never_matches_another_supplier(monkeypatch):
         [make_order(supplier="FOR999")],
     )
 
-    assert result["tipo"] == TipoPedido.NAO_ENCONTRADO
-    assert result["motivo"] == "SEM_CANDIDATOS_DO_FORNECEDOR"
+    assert result["tipo"] == TipoPedido.DUVIDA
+    assert result["motivo"] == "PEDIDO_USO_CONSUMO_SEM_VALOR_EXATO"
+    assert "pedido" not in result
 
 
 @pytest.mark.anyio
@@ -224,6 +409,88 @@ async def test_mixed_cfops_keep_conventional_match(monkeypatch):
 
     assert result["tipo"] == TipoPedido.UNICO
     assert result["modo_associacao"] == TipoAssociacao.CONVENCIONAL
+
+
+def test_consumption_diagnostic_logs_each_cfop_and_configuration(monkeypatch):
+    logged = []
+    monkeypatch.setattr(
+        xml_import_service.logger,
+        "info",
+        lambda message: logged.append(message),
+    )
+    matcher = XMLMatcher(client=None, consumption_cfops=["1556", "2556"])
+    xml = make_xml(consumption_items("5102"))
+
+    ativa, motivo = matcher._log_consumption_diagnostic(
+        matcher._normalizar_nf(xml)
+    )
+
+    assert ativa is False
+    assert motivo == "CFOP_NAO_CONFIGURADO"
+    assert "cfops_por_item" in logged[0]
+    assert "'5102'" in logged[0]
+    assert "cfops_configurados=['1556', '2556']" in logged[0]
+    assert "regra_ativa=False" in logged[0]
+    assert "valor_total_nfe=1500.00" in logged[0]
+
+
+@pytest.mark.anyio
+async def test_supplier_order_fetch_follows_all_pages(monkeypatch):
+    requested_urls = []
+
+    async def fake_request(*, client, url):
+        requested_urls.append(url)
+        if len(requested_urls) == 1:
+            return {
+                "$totalResults": 2,
+                "$resources": [
+                    {
+                        "BPSNUM": "BR00001344",
+                        "POHNUM": "C00061597",
+                        "TTNFE": "82.00",
+                        "ORDDAT": "20261201",
+                        "CODOPF": "133",
+                    }
+                ],
+                "$links": {
+                    "$next": {
+                        "$url": "http://x3/YVSPYT2?key=lt.C00061597"
+                    }
+                },
+            }
+        return {
+            "$totalResults": 2,
+            "$resources": [
+                {
+                    "BPSNUM": "BR00001344",
+                    "POHNUM": "C00061596",
+                    "TTNFE": "1500.00",
+                    "ORDDAT": "20261201",
+                    "CODOPF": "133",
+                }
+            ],
+        }
+
+    monkeypatch.setattr(
+        order_query,
+        "request_get_order_by_cnpj_fornecedor",
+        fake_request,
+    )
+
+    orders = await order_query.get_order_by_cnpj_fornecedor(
+        "15207513000145",
+        client=None,
+        page_size=1,
+    )
+    assert [order.pedido for order in orders] == ["C00061597", "C00061596"]
+    assert "key=lt.C00061597" in requested_urls[1]
+
+    xml, _ = make_real_nfe_model("1556")
+    matcher = XMLMatcher(client=None, consumption_cfops=["1556"])
+    result = await matcher.match(xml, orders)
+
+    assert result["tipo"] == TipoPedido.UNICO
+    assert result["pedido"].pedido == "C00061596"
 
 
 def test_cfop_normalization_removes_spaces_and_duplicates():
@@ -578,6 +845,120 @@ async def test_find_purchase_order_enqueues_update_for_consumption_match(
     assert len(created_events) == 1
     assert created_events[0].event_type == "update_order"
     assert created_events[0].payload.purchase_order == "PO001"
+
+
+@pytest.mark.anyio
+async def test_find_purchase_order_keeps_special_note_pending_without_exact_value(
+    monkeypatch,
+):
+    created_events = []
+    matcher_calls = []
+    xml_model = SimpleNamespace(
+        id=5,
+        cnpj_emissor="43338797000144",
+        codigo_fornecedor="FOR001",
+        status=XMLStatus.PENDENTE,
+    )
+    tracking = SimpleNamespace(
+        id=10,
+        tracking_code="DOC001",
+        status=FiscalDocumentStatus.RECEIVED,
+        purchase_order=None,
+        message=None,
+    )
+
+    class FakeXMLImportService:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def find_outbox_by_id(self, id):
+            return xml_model
+
+        async def ensure_estabelecimento(self, xml):
+            return None
+
+        async def ensure_supplier(self, xml):
+            return None
+
+    class FakePurchaseOrderService:
+        def __init__(self, *args, **kwargs):
+            pass
+
+    class FakeMatcher:
+        async def match(self, xml, orders):
+            matcher_calls.append(orders)
+            return {
+                "tipo": TipoPedido.DUVIDA,
+                "motivo": "PEDIDO_USO_CONSUMO_SEM_VALOR_EXATO",
+                "modo_associacao": TipoAssociacao.USO_CONSUMO,
+                "confianca": Decimal(0),
+                "margem": Decimal(0),
+            }
+
+    async def build_matcher(*args, **kwargs):
+        return FakeMatcher()
+
+    async def no_supplier_orders(*args, **kwargs):
+        return []
+
+    class FakeSession:
+        def add(self, model):
+            pass
+
+        async def commit(self):
+            return None
+
+    class FakeOutboxService:
+        async def create(self, event):
+            created_events.append(event)
+
+    monkeypatch.setattr(jobs, "XMLImportService", FakeXMLImportService)
+    monkeypatch.setattr(jobs, "PurchaseOrderService", FakePurchaseOrderService)
+    monkeypatch.setattr(jobs, "_build_matcher", build_matcher)
+    monkeypatch.setattr(
+        jobs,
+        "get_order_by_cnpj_fornecedor",
+        no_supplier_orders,
+    )
+
+    event = SimpleNamespace(
+        event=SimpleNamespace(id=99, aggregate_id=5),
+        session=FakeSession(),
+        x3_client=None,
+        tracking_model=tracking,
+        outbox_service=FakeOutboxService(),
+    )
+
+    await jobs.find_purchase_order.__wrapped__(event)
+
+    assert matcher_calls == [[]]
+    assert tracking.status == FiscalDocumentStatus.ORDER_SELECTION_PENDING
+    assert "Nenhum pedido do fornecedor possui valor total exatamente igual" in (
+        tracking.message
+    )
+    assert created_events == []
+
+
+@pytest.mark.anyio
+async def test_build_matcher_reads_consumption_cfops_from_settings_service(
+    monkeypatch,
+):
+    class FakeSettingsService:
+        def __init__(self, session):
+            pass
+
+        async def get_consumption_cfops(self):
+            return ["1407", "1556", "2556"]
+
+    monkeypatch.setattr(
+        jobs,
+        "ApplicationSettingsService",
+        FakeSettingsService,
+    )
+
+    matcher = await jobs._build_matcher(session=SimpleNamespace(), client=None)
+
+    assert matcher.consumption_cfops == {"1407", "1556", "2556"}
 
 
 @pytest.mark.anyio

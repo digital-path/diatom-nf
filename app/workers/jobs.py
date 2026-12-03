@@ -246,10 +246,7 @@ async def find_purchase_order(event: OutboxContext) -> None:
     )
 
     tracking_model = event.tracking_model
-    if not orders:
-        resultado = None
-    else:
-        resultado = await matcher.match(xml_import_model, orders)
+    resultado = await matcher.match(xml_import_model, orders or [])
     if (
         resultado
         and resultado["tipo"] == TipoPedido.UNICO
@@ -307,24 +304,35 @@ async def find_purchase_order(event: OutboxContext) -> None:
         )
         await event.outbox_service.create(send_reception_event)
 
-    elif (
-        orders
-        and resultado
-        and resultado["tipo"]
-        in {
-            TipoPedido.DUVIDA,
-            TipoPedido.NAO_ENCONTRADO,
-        }
-    ):
+    elif resultado and (
+        resultado.get("modo_associacao") == TipoAssociacao.USO_CONSUMO
+        or orders
+    ) and resultado["tipo"] in {
+        TipoPedido.DUVIDA,
+        TipoPedido.NAO_ENCONTRADO,
+    }:
         tracking_model.status = FiscalDocumentStatus.ORDER_SELECTION_PENDING
         xml_import_model.status = XMLStatus.PENDENTE
-        tracking_model.message = (
-            "Não foi possível identificar um único pedido com segurança. "
-            "Selecione manualmente um pedido do fornecedor."
-        )
+        motivo = resultado.get("motivo")
+        if motivo == "PEDIDO_USO_CONSUMO_SEM_VALOR_EXATO":
+            tracking_model.message = (
+                "Nenhum pedido do fornecedor possui valor total exatamente "
+                "igual ao da nota para a regra de uso e consumo. "
+                "Selecione um pedido manualmente para revisão."
+            )
+        elif motivo == "PEDIDO_USO_CONSUMO_AMBIGUO":
+            tracking_model.message = (
+                "Mais de um pedido do fornecedor possui valor total igual ao "
+                "da nota. Selecione manualmente o pedido correto."
+            )
+        else:
+            tracking_model.message = (
+                "Não foi possível identificar um único pedido com segurança. "
+                "Selecione manualmente um pedido do fornecedor."
+            )
         logger.warning(
             f"Nota {xml_import_model.id} aguardando seleção manual: "
-            f"{resultado.get('motivo')} "
+            f"{motivo} "
             f"(confiança={resultado.get('confianca')}, "
             f"margem={resultado.get('margem')})"
         )
