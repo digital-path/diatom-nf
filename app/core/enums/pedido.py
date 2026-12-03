@@ -7,3 +7,8 @@ class TipoPedido(str, enum.Enum):
     NAO_ENCONTRADO = "nao_encontrado"
     DUVIDA = "duvida"
     GENERICO = "generico"
+
+
+class TipoAssociacao(str, enum.Enum):
+    CONVENCIONAL = "convencional"
+    USO_CONSUMO = "uso_consumo"

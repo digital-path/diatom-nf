@@ -263,6 +263,9 @@ class SageX3RunHandler:
             logger.error(f"Erro na resposta do X3: STATRET={statret}, MSGRET={msgret}")
             if "curso num outro posto" in msgret.lower():
                 raise ModificationAnotherCursorException(msgret)
+            raise RuntimeError(
+                f"X3 rejeitou a operação: STATRET={statret}, MSGRET={msgret}"
+            )
         else:
             logger.info(f"Resposta do X3: STATRET={statret}, MSGRET={msgret}")
         with open("change_response.xml", "w", encoding="utf-8") as f:

@@ -2,9 +2,10 @@ import asyncio
 from asyncio import sleep
 
 from app.core.enums.fiscal_status import FiscalDocumentStatus
-from app.core.enums.pedido import TipoPedido
+from app.core.enums.pedido import TipoAssociacao, TipoPedido
 from app.core.enums.xml_import_status import ERPStatus, XMLStatus
 from app.core.logging import logger
+from app.modules.application_settings.service import ApplicationSettingsService
 from app.modules.billing.integrations.x3.mapper import build_ypih_from_invoice
 from app.modules.billing.service import BillingService
 from app.modules.change.integrations.x3.mapper import (
@@ -41,9 +42,10 @@ from app.modules.xml_import.service import (
 from app.workers.event_types import OutboxEventType
 
 from app.workers.helper import (
-    generic_item,
     match_xml_items_to_order,
+    order_lines_total,
     process_item,
+    reconcile_order_lines,
 )
 from app.workers.schemas.match import MatchExtra
 from app.workers.util import backoff_seconds
@@ -54,6 +56,44 @@ def write_log(xml_request: str, xml_response: str):
         f.write(xml_request)
     with open("reception_response.xml", "w") as f:
         f.write(xml_response)
+
+
+async def _build_matcher(session, client) -> XMLMatcher:
+    settings_service = ApplicationSettingsService(session=session)
+    consumption_cfops = await settings_service.get_consumption_cfops()
+    return XMLMatcher(
+        client=client,
+        embedding_service=None,
+        consumption_cfops=consumption_cfops,
+    )
+
+
+async def _enqueue_update_order(
+    *,
+    event: OutboxContext,
+    xml_import_model,
+    order: str,
+    enqueued_by: str,
+) -> None:
+    tracking_model = event.tracking_model
+    tracking_model.status = FiscalDocumentStatus.ORDER_FOUND
+    xml_import_model.status = XMLStatus.VALIDADO
+    event.session.add(tracking_model)
+    event.session.add(xml_import_model)
+    await event.outbox_service.create(
+        OutboxEventCreate(
+            aggregate_type="tracking_model",
+            aggregate_id=tracking_model.id,
+            enqued_by=enqueued_by,
+            tracking_id=tracking_model.id,
+            event_type=OutboxEventType.UPDATE_ORDER,
+            payload=OutBoxPayload(
+                quotation_id=tracking_model.id,
+                quotation_number=tracking_model.tracking_code,
+                purchase_order=order,
+            ),
+        )
+    )
 
 
 async def _validate_purchase_order(
@@ -191,7 +231,7 @@ async def find_purchase_order(event: OutboxContext) -> None:
 
     xml_import_service = XMLImportService(session=session, client=client)
     purchase_order_service = PurchaseOrderService(session=session, client=client)
-    matcher = XMLMatcher(client=client, embedding_service=None)
+    matcher = await _build_matcher(session=session, client=client)
 
     xml_import_model = await xml_import_service.find_outbox_by_id(
         id=evento.aggregate_id
@@ -210,7 +250,29 @@ async def find_purchase_order(event: OutboxContext) -> None:
         resultado = None
     else:
         resultado = await matcher.match(xml_import_model, orders)
-    if resultado and resultado["tipo"] == TipoPedido.UNICO:
+    if (
+        resultado
+        and resultado["tipo"] == TipoPedido.UNICO
+        and resultado.get("modo_associacao") == TipoAssociacao.USO_CONSUMO
+    ):
+        logger.info(
+            f"Pedido {resultado['pedido'].pedido} identificado pela regra "
+            "de uso e consumo"
+        )
+        await purchase_order_service.save_purchase_order(
+            purchase_order_data=resultado["pedido"].pedido,
+            tracking_id=tracking_model.id,
+            was_created=False,
+            operacao_fiscal=resultado["pedido"].operacao_fiscal,
+        )
+        await _enqueue_update_order(
+            event=event,
+            xml_import_model=xml_import_model,
+            order=resultado["pedido"].pedido,
+            enqueued_by="find_purchase_order_uso_consumo",
+        )
+
+    elif resultado and resultado["tipo"] == TipoPedido.UNICO:
         logger.info("Pedido encontrado")
         await _validate_purchase_order(
             event=event,
@@ -320,7 +382,25 @@ async def validate_selected_purchase_order(event: OutboxContext) -> None:
         logger.warning(tracking_model.message)
         return
 
-    matcher = XMLMatcher(client=client, embedding_service=None)
+    matcher = await _build_matcher(session=session, client=client)
+
+    if (
+        matcher.uses_consumption_rule(xml_import_model)
+        and order_lines_total(order_items or [])
+        == matcher._valor_monetario(xml_import_model.valor_total_nfe)
+    ):
+        logger.info(
+            f"Pedido selecionado {order} utiliza a regra de uso e consumo "
+            f"para a nota {xml_import_model.id}"
+        )
+        await _enqueue_update_order(
+            event=event,
+            xml_import_model=xml_import_model,
+            order=order,
+            enqueued_by="validate_selected_purchase_order_uso_consumo",
+        )
+        return
+
     await _validate_purchase_order(
         event=event,
         xml_import_model=xml_import_model,
@@ -623,6 +703,46 @@ async def billing_created(event: OutboxContext) -> None:
     await sage_iva.send_request()
 
 
+async def _remove_order_lines(
+    *,
+    client,
+    order: str,
+    lines: list[MatchExtra],
+) -> None:
+    line_numbers = sorted(
+        {int(line.linha) for line in lines if line.linha is not None},
+        reverse=True,
+    )
+    for line_number in line_numbers:
+        logger.info(
+            f"Removendo linha {line_number} do pedido {order} após confirmar "
+            "a inserção dos itens da nota"
+        )
+        run_handler = SageX3RunHandler(client=client)
+        run_handler.set_field("NUMENC", order)
+        run_handler.set_field("NUMLIN", str(line_number))
+
+        last_exception = None
+        for _ in range(20):
+            try:
+                await run_handler.send_request()
+                break
+            except ModificationAnotherCursorException as exc:
+                last_exception = exc
+                logger.warning(
+                    f"Concorrência ao remover a linha {line_number} do pedido "
+                    f"{order}: {exc}"
+                )
+                await asyncio.sleep(5)
+            except Exception:
+                logger.exception(
+                    f"Erro ao remover a linha {line_number} do pedido {order}"
+                )
+                raise
+        else:
+            raise last_exception
+
+
 @outbox_job(backoff_seconds=backoff_seconds)
 async def update_order(event: OutboxContext) -> None:
     session = event.session
@@ -632,21 +752,56 @@ async def update_order(event: OutboxContext) -> None:
     purchase_order_service = PurchaseOrderService(session=session, client=client)
     match_result_service = MatchResultService(session=session, client=client)
 
-    order = event.tracking_model.purchase_order.order
-
-    matcher = XMLMatcher(client=client, embedding_service=None)
-
-    result = await matcher.match_itens({"pedido": order})
-
     xml_import_model = await xml_import_service.find_by_tracking_id(evento.tracking_id)
+    tracking_model = event.tracking_model
+    purchase_order = tracking_model.purchase_order
+
+    if (
+        not xml_import_model
+        or not purchase_order
+        or xml_import_model.tracking_id != tracking_model.id
+    ):
+        raise ValueError(
+            "Evento de atualização sem vínculo consistente entre nota e pedido"
+        )
+
+    order = purchase_order.order
+    later_statuses = {
+        FiscalDocumentStatus.RECEPTION_PENDING,
+        FiscalDocumentStatus.RECEPTION_PROCESSING,
+        FiscalDocumentStatus.RECEPTION_DONE,
+        FiscalDocumentStatus.BILLING_PENDING,
+        FiscalDocumentStatus.BILLING_PROCESSING,
+        FiscalDocumentStatus.BILLING_DONE,
+        FiscalDocumentStatus.PROCESS_COMPLETED,
+    }
+    if tracking_model.status in later_statuses:
+        logger.info(
+            f"Pedido {order} já avançou no fluxo da nota "
+            f"{xml_import_model.id}; atualização não será repetida"
+        )
+        return
+
+    matcher = await _build_matcher(session=session, client=client)
+    current_items = await matcher.match_itens({"pedido": order}) or []
+    supplier_codes = {
+        item.codigo_fornecedor
+        for item in current_items
+        if item.codigo_fornecedor
+    }
+    if not current_items or supplier_codes != {xml_import_model.codigo_fornecedor}:
+        raise ValueError(
+            f"Pedido {order} não pertence ao fornecedor "
+            f"{xml_import_model.codigo_fornecedor} da nota {xml_import_model.id}"
+        )
+
     items = xml_import_model.items
-    produtos = []
     tasks = [
         process_item(
             item,
             purchase_order_service,
             match_result_service,
-            extra=result[0],
+            extra=MatchExtra(codigo_fiscal=item.codigo_cfop),
             linha=i,
         )
         for i, item in enumerate(items, start=1)
@@ -654,67 +809,116 @@ async def update_order(event: OutboxContext) -> None:
 
     results = await asyncio.gather(*tasks, return_exceptions=True)
     produtos = [r for r in results if isinstance(r, ItemMatchResult)]
-    await session.commit()
-    xml_x3_handler = SageX3SOAPHandler(client=client)
-    xml_x3_run = SageX3RunHandler(client=client)
+    errors = [result for result in results if isinstance(result, Exception)]
+    if errors or len(produtos) != len(items):
+        logger.error(
+            f"Falha ao preparar os itens da nota {xml_import_model.id} para o "
+            f"pedido {order}: erros={errors}"
+        )
+        raise RuntimeError("Não foi possível preparar todos os itens da nota")
 
-    xml_x3_handler.set_object_key("POHNUM", order)
-
-    for item in produtos:
-        xml_x3_handler.add_item(
-            itmref=item.item_referencia,
-            qty=item.quantidade,
-            price=item.valor_unitario,
+    valor_nota = matcher._valor_monetario(xml_import_model.valor_total_nfe)
+    if order_lines_total(produtos) != valor_nota:
+        raise ValueError(
+            f"Os itens da nota {xml_import_model.id} totalizam "
+            f"{order_lines_total(produtos)}, diferente do total {valor_nota}"
         )
 
-    await xml_x3_handler.send_request()
+    assignments, lines_to_remove = reconcile_order_lines(produtos, current_items)
+    missing_indices = [
+        index for index in range(len(produtos)) if index not in assignments
+    ]
 
-    items = await matcher.match_itens({"pedido": order})
-    generic = generic_item(items)
-    if generic:
-        logger.info(f"Removendo item generico:  {generic.item_referencia}")
-        xml_x3_run.set_field("NUMENC", order)
-        xml_x3_run.set_field("NUMLIN", str(generic.linha))
-        last_exception = None
-        for _ in range(20):
-            try:
-                await xml_x3_run.send_request()
-                break
+    if missing_indices:
+        logger.info(
+            f"Inserindo {len(missing_indices)} item(ns) do XML no pedido {order}"
+        )
+        xml_x3_handler = SageX3SOAPHandler(client=client)
+        xml_x3_handler.set_object_key("POHNUM", order)
 
-            except ModificationAnotherCursorException as e:
-                logger.error(f"Erro ao enviar run: {e}")
+        for index in missing_indices:
+            item = produtos[index]
+            xml_x3_handler.add_item(
+                itmref=item.item_referencia,
+                qty=item.quantidade,
+                price=item.valor_unitario,
+            )
 
-                last_exception = e
-                await asyncio.sleep(5)
+        await xml_x3_handler.send_request()
+        await asyncio.sleep(5)
+        current_items = await matcher.match_itens({"pedido": order}) or []
+        assignments, _ = reconcile_order_lines(produtos, current_items)
+        if len(assignments) != len(produtos):
+            raise RuntimeError(
+                f"O X3 não confirmou todos os itens da nota "
+                f"{xml_import_model.id} no pedido {order}"
+            )
 
-            except Exception as e:
-                logger.error(f"Erro ao enviar run: {e}")
-                raise
+    matched_lines = [current_items[index] for index in assignments.values()]
+    if order_lines_total(matched_lines) != valor_nota:
+        raise ValueError(
+            f"Os itens confirmados no pedido {order} não totalizam {valor_nota}"
+        )
 
-        else:
-            raise last_exception
-
+    if lines_to_remove:
+        await _remove_order_lines(
+            client=client,
+            order=order,
+            lines=lines_to_remove,
+        )
     await asyncio.sleep(5)
-    items = await matcher.match_itens({"pedido": order})
+    final_items = await matcher.match_itens({"pedido": order}) or []
+    final_assignments, final_leftovers = reconcile_order_lines(produtos, final_items)
 
-    for item in items:
-        await match_result_service.update_lines(pohnum=order, item=item)
+    if len(final_assignments) != len(produtos) or final_leftovers:
+        raise RuntimeError(
+            f"Composição final do pedido {order} não corresponde à nota "
+            f"{xml_import_model.id}: associados={len(final_assignments)}/"
+            f"{len(produtos)} remanescentes={len(final_leftovers)}"
+        )
 
-    send_reception_event = OutboxEventCreate(
-        aggregate_type="tracking_model",
-        aggregate_id=event.tracking_model.id,
-        enqued_by="order_created",
-        tracking_id=event.tracking_model.id,
-        event_type=OutboxEventType.RECEIPT_CREATED,
-        payload=OutBoxPayload(
-            quotation_id=event.tracking_model.id,
-            quotation_number=event.tracking_model.tracking_code,
-        ),
+    final_matched_lines = [
+        final_items[index] for index in final_assignments.values()
+    ]
+    if order_lines_total(final_matched_lines) != valor_nota:
+        raise ValueError(
+            f"Valor final do pedido {order} não confere com a nota "
+            f"{xml_import_model.id}: esperado={valor_nota}"
+        )
+
+    for expected_index, current_index in final_assignments.items():
+        await match_result_service.update_line_for_item(
+            item_id=produtos[expected_index].item_id,
+            linha=final_items[current_index].linha,
+        )
+
+    logger.info(
+        f"Pedido {order} atualizado e confirmado com {len(final_items)} "
+        f"item(ns) da nota {xml_import_model.id}"
     )
-    event.tracking_model.status = FiscalDocumentStatus.ORDER_CREATED
-
     xml_import_model.status = XMLStatus.VALIDADO
+    session.add(xml_import_model)
 
-    session.add(event.tracking_model)
-    await event.outbox_service.create(send_reception_event)
+    if tracking_model.status == FiscalDocumentStatus.ORDER_CREATED:
+        logger.info(
+            f"Pedido {order} já estava atualizado para a nota "
+            f"{xml_import_model.id}; recebimento não será reenfileirado"
+        )
+    else:
+        tracking_model.status = FiscalDocumentStatus.ORDER_CREATED
+        session.add(tracking_model)
+        await event.outbox_service.create(
+            OutboxEventCreate(
+                aggregate_type="tracking_model",
+                aggregate_id=tracking_model.id,
+                enqued_by="update_order_uso_consumo",
+                tracking_id=tracking_model.id,
+                event_type=OutboxEventType.RECEIPT_CREATED,
+                payload=OutBoxPayload(
+                    quotation_id=tracking_model.id,
+                    quotation_number=tracking_model.tracking_code,
+                ),
+            )
+        )
+
     await session.commit()

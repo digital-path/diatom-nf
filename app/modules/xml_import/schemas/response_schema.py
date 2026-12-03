@@ -15,7 +15,7 @@ class PurchaseOrderOptionSchema(BaseModel):
     numero: str
     data_pedido: str | None
     codigo_fornecedor: str
-    valor_total: float | None
+    valor_total: Decimal | None
     operacao_fiscal: str | None
 
 

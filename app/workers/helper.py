@@ -1,3 +1,5 @@
+from decimal import ROUND_HALF_UP, Decimal
+
 from app.workers.schemas.app import ProductCreate, ProductRow
 
 from app.modules.purchase_order.service import PurchaseOrderService
@@ -104,6 +106,59 @@ def generic_item(items: list[MatchExtra]) -> MatchExtra | None:
         if item.item_referencia in GENERICOS:
             return item
     return None
+
+
+def _line_decimal(value) -> Decimal | None:
+    if value in (None, ""):
+        return None
+    return Decimal(str(value)).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+
+
+def order_line_signature(item) -> tuple[str, Decimal | None, Decimal | None] | None:
+    item_reference = getattr(item, "item_referencia", None)
+    if not item_reference:
+        return None
+    return (
+        str(item_reference).strip(),
+        _line_decimal(getattr(item, "quantidade", None)),
+        _line_decimal(getattr(item, "valor_unitario", None)),
+    )
+
+
+def reconcile_order_lines(
+    expected_items: list,
+    current_lines: list[MatchExtra],
+) -> tuple[dict[int, int], list[MatchExtra]]:
+    """Associa, sem reutilizar linhas, os itens esperados às linhas atuais."""
+    unmatched = list(enumerate(current_lines))
+    assignments: dict[int, int] = {}
+
+    for expected_index, expected in enumerate(expected_items):
+        signature = order_line_signature(expected)
+        if signature is None:
+            continue
+
+        for position, (current_index, current) in enumerate(unmatched):
+            if order_line_signature(current) == signature:
+                assignments[expected_index] = current_index
+                unmatched.pop(position)
+                break
+
+    return assignments, [item for _, item in unmatched]
+
+
+def order_lines_total(items: list[MatchExtra]) -> Decimal:
+    total = Decimal(0)
+    for item in items:
+        quantity = _line_decimal(getattr(item, "quantidade", None))
+        unit_price = _line_decimal(getattr(item, "valor_unitario", None))
+        if quantity is None or unit_price is None:
+            continue
+        line_total = (quantity * unit_price).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+        total += line_total
+    return total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
 def find_best_xml_item(

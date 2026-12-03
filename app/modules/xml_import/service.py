@@ -13,11 +13,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.enums.xml_import_status import FornecedorStatus
-from app.core.enums.pedido import TipoPedido
+from app.core.enums.pedido import TipoAssociacao, TipoPedido
 from app.core.integrations.x3 import X3HttpClient
 from app.core.logging import logger
 from app.core.soap.envelope import create_xml_envelope
 from app.core.types.types import SupplierType
+from app.modules.application_settings.service import normalize_consumption_cfops
 from app.modules.supplier.integrations.x3.client import create_supplier
 from app.modules.supplier.integrations.x3.mapper import parse_xml_supplier
 from app.modules.xml_import.handlers.factory import XMLHandlerFactory
@@ -424,9 +425,13 @@ class XMLMatcher:
         max_combinacoes=3,
         max_concorrencia=5,
         embedding_service: EmbeddingService | None = None,
+        consumption_cfops=None,
     ):
         self.embedding_service = embedding_service
         self.client = client
+        self.consumption_cfops = set(
+            normalize_consumption_cfops(consumption_cfops or [])
+        )
         self.peso_valor = peso_valor
         self.peso_itens = peso_itens
         self.peso_linhas = peso_linhas
@@ -566,6 +571,9 @@ class XMLMatcher:
             "preco_unitario": preco_unitario,
             "valor_total": valor_total,
             "unidade": self._normalizar_unidade(getattr(item, "unit", None)),
+            "cfop": re.sub(
+                r"\s+", "", str(getattr(item, "codigo_cfop", "") or "")
+            ),
             "generico": self.is_generic_description(descricao_norm),
         }
 
@@ -640,6 +648,79 @@ class XMLMatcher:
         return Decimal("0.90") * (
             Decimal(1) - ((diff - self.tolerancia_valor_total) / faixa)
         )
+
+    @staticmethod
+    def _valor_monetario(value) -> Decimal:
+        return _as_decimal(value, Decimal(0)).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+
+    def _is_uso_consumo(self, nf: dict) -> bool:
+        if not self.consumption_cfops or not nf.get("itens"):
+            return False
+
+        cfops = {item.get("cfop") for item in nf["itens"]}
+        return None not in cfops and "" not in cfops and cfops <= self.consumption_cfops
+
+    def uses_consumption_rule(self, xml) -> bool:
+        return self._is_uso_consumo(self._normalizar_nf(xml))
+
+    def _match_uso_consumo(
+        self, nf: dict, pedidos_filtrados: list
+    ) -> dict | None:
+        if not self._is_uso_consumo(nf):
+            return None
+
+        valor_nf = self._valor_monetario(nf.get("valor"))
+        exatos = [
+            pedido
+            for pedido in pedidos_filtrados
+            if self._valor_monetario(pedido.valor) == valor_nf
+        ]
+
+        if not exatos:
+            logger.info(
+                "Regra de uso e consumo não aplicada: nenhum pedido do "
+                "fornecedor possui valor total {}.".format(valor_nf)
+            )
+            return None
+
+        if len(exatos) > 1:
+            pedidos = [pedido.pedido for pedido in exatos]
+            logger.warning(
+                "Regra de uso e consumo ambígua para valor {}: pedidos={}. "
+                "Seleção manual necessária.".format(valor_nf, pedidos)
+            )
+            return {
+                "tipo": TipoPedido.DUVIDA,
+                "motivo": "PEDIDO_USO_CONSUMO_AMBIGUO",
+                "modo_associacao": TipoAssociacao.USO_CONSUMO,
+                "confianca": Decimal(1),
+                "margem": Decimal(0),
+                "candidatos_avaliados": len(pedidos_filtrados),
+                "pedidos_empatados": pedidos,
+            }
+
+        pedido = exatos[0]
+        logger.info(
+            "Regra de uso e consumo aplicada: pedido={} valor={}.".format(
+                pedido.pedido, valor_nf
+            )
+        )
+        return {
+            "tipo": TipoPedido.UNICO,
+            "motivo": "MATCH_USO_CONSUMO_VALOR_EXATO",
+            "modo_associacao": TipoAssociacao.USO_CONSUMO,
+            "pedido": pedido,
+            "confianca": Decimal(1),
+            "margem": Decimal(1),
+            "candidatos_avaliados": len(pedidos_filtrados),
+            "scores": {
+                "valor": Decimal(1),
+                "itens": None,
+                "linhas": None,
+            },
+        }
 
     def _similaridade(self, a, b):
         if not a or not b:
@@ -1051,6 +1132,10 @@ class XMLMatcher:
                 f"{xml.codigo_fornecedor}: {fornecedores_ignorados}"
             )
 
+        resultado_uso_consumo = self._match_uso_consumo(nf, pedidos_filtrados)
+        if resultado_uso_consumo:
+            return resultado_uso_consumo
+
         candidatos = await asyncio.gather(
             *[self._normalizar_pedido(p) for p in pedidos_filtrados]
         )
@@ -1143,6 +1228,7 @@ class XMLMatcher:
             **base_resultado,
             "tipo": TipoPedido.UNICO,
             "pedido": melhor["raw"],
+            "modo_associacao": TipoAssociacao.CONVENCIONAL,
             "motivo": "MATCH_DIRETO_1X1"
             if self._match_direto_1x1(nf, melhor)
             else "MELHOR_CANDIDATO",
@@ -1180,3 +1266,6 @@ class MatchResultService(BaseService):
         if int(item.linha) > 999:
             linha = int(item.linha / 1000)
         return await self.repo.update_lines(pohnum=pohnum, item=item, linha=linha)
+
+    async def update_line_for_item(self, item_id: int, linha: int) -> None:
+        await self.repo.update_line_for_item(item_id=item_id, linha=linha)

@@ -1573,6 +1573,11 @@ async def test_uncertain_automatic_match_stops_without_side_events(monkeypatch):
     monkeypatch.setattr(jobs, "PurchaseOrderService", FakePurchaseOrderService)
     monkeypatch.setattr(jobs, "XMLMatcher", FakeMatcher)
 
+    async def build_matcher(*args, **kwargs):
+        return FakeMatcher()
+
+    monkeypatch.setattr(jobs, "_build_matcher", build_matcher)
+
     async def supplier_orders(*args, **kwargs):
         return [make_order()]
 

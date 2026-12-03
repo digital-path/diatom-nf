@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Configurações - Gestão de XMLs</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <link rel="stylesheet" href="{{ url_for('static', path='css/xmls.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', path='css/configuracoes.css') }}">
+</head>
+<body>
+  <main class="container settings-container">
+    <header class="header">
+      <div class="header-content">
+        <div class="header-title">
+          <i class="fas fa-gear"></i>
+          <div>
+            <h1>Configurações</h1>
+            <p>Regras utilizadas no processamento das notas fiscais</p>
+          </div>
+        </div>
+        <div class="header-actions">
+          <a href="{{ url_for('index') }}" class="btn-settings">
+            <i class="fas fa-arrow-left"></i>
+            Voltar
+          </a>
+        </div>
+      </div>
+    </header>
+
+    <section class="settings-card">
+      <div class="settings-card-header">
+        <div>
+          <h2>CFOPs de Uso e Consumo</h2>
+          <p>
+            Informe os CFOPs separados por vírgula. Somente notas em que todos
+            os itens usem estes CFOPs poderão utilizar a associação pelo valor
+            total exato.
+          </p>
+        </div>
+      </div>
+
+      <form id="cfopForm">
+        <label for="consumptionCfops">CFOPs de Uso e Consumo</label>
+        <input
+          id="consumptionCfops"
+          name="consumptionCfops"
+          type="text"
+          inputmode="numeric"
+          autocomplete="off"
+          aria-describedby="cfopHelp"
+          placeholder="Ex.: 1556, 2556"
+        >
+        <p id="cfopHelp" class="field-help">
+          Cada código deve possuir quatro dígitos. Espaços e códigos duplicados
+          são removidos automaticamente.
+        </p>
+
+        <div class="settings-actions">
+          <button type="submit" class="btn-save" id="saveCfops">
+            <i class="fas fa-floppy-disk"></i>
+            Salvar alterações
+          </button>
+        </div>
+      </form>
+
+      <div id="settingsMessage" class="settings-message hidden" role="status"></div>
+    </section>
+  </main>
+
+  <script src="{{ url_for('static', path='js/configuracoes.js') }}"></script>
+</body>
+</html>

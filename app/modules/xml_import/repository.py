@@ -220,3 +220,17 @@ class MatchResultRepository(BaseRepository[ItemMatchResult]):
             setattr(model, key, value)
         model.linha = linha
         return item
+
+    async def update_line_for_item(self, item_id: int, linha: int) -> None:
+        stmt = select(ItemMatchResult).where(ItemMatchResult.item_id == item_id)
+        with self.session.no_autoflush:
+            result = await self.session.execute(stmt)
+            model = result.scalars().first()
+
+        if not model:
+            raise ValueError(
+                f"Associação local não encontrada para o item XML {item_id}"
+            )
+
+        model.linha = parser_linha_value(str(linha))
+        await self.session.flush()

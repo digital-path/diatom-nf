@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from decimal import Decimal
 from xml.etree import ElementTree as ET
 
 from typing import TYPE_CHECKING
@@ -15,7 +16,7 @@ if TYPE_CHECKING:
 class Pedidos(BaseModel):
     codigo_fornecedor: str
     pedido: str
-    valor: float
+    valor: Decimal
     data_recebimento: str
     operacao_fiscal: str | None = None
 

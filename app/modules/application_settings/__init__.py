@@ -1,0 +1,1 @@
+"""Configurações persistidas da aplicação."""
