@@ -9,7 +9,6 @@ async def fetch_suppliers_client(client: X3HttpClient, url: str) -> httpx.Respon
 
 async def get_order_by_bps_num(client: X3HttpClient, url: str) -> dict:
     response = await client.get(url)
-    breakpoint()
     return response.json()
 
 

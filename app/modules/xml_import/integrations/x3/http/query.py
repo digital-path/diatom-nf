@@ -100,9 +100,7 @@ async def get_order_summary_for_supplier(
         order_number=order_number,
     )
     payload = await request_get_order_by_cnpj_fornecedor(client=client, url=url)
-    orders = parser_x3_to_bpsnum(payload) or []
-    breakpoint()
-    
+    orders = parser_x3_to_bpsnum(payload) or []    
     return next((order for order in orders if order.pedido == order_number), None)
 
 
