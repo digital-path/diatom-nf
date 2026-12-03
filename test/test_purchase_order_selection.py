@@ -13,7 +13,6 @@ from app.core.enums.pedido import TipoPedido
 from app.core.enums.xml_import_status import TipoAcao
 from app.modules.xml_import.integrations.x3.http import query as order_query
 from app.modules.xml_import.integrations.x3.http.query import (
-    PurchaseOrdersPage,
     get_purchase_orders_page,
 )
 from app.modules.xml_import.integrations.x3.parser import (
@@ -752,13 +751,9 @@ async def test_listing_orders_does_not_start_processing(monkeypatch):
     monkeypatch.setattr(api, "OutBoxService", FakeOutboxService)
 
     async def fake_page(**kwargs):
-        return PurchaseOrdersPage(
-            orders=[make_order()],
-            next_cursor=None,
-            total_results=1,
-        )
+        return [make_order()]
 
-    monkeypatch.setattr(api, "get_purchase_orders_page", fake_page)
+    monkeypatch.setattr(api, "get_order_by_cnpj_fornecedor", fake_page)
 
     response = await api.list_purchase_orders(
         xml_id=10,
@@ -783,9 +778,9 @@ async def test_empty_order_list_returns_empty_options(monkeypatch):
     )
 
     async def empty_page(**kwargs):
-        return PurchaseOrdersPage(orders=[], next_cursor=None, total_results=0)
+        return []
 
-    monkeypatch.setattr(api, "get_purchase_orders_page", empty_page)
+    monkeypatch.setattr(api, "get_order_by_cnpj_fornecedor", empty_page)
 
     response = await api.list_purchase_orders(
         xml_id=10,
@@ -1072,7 +1067,7 @@ async def test_erp_timeout_returns_service_unavailable(monkeypatch):
     async def timeout(**kwargs):
         raise httpx.ReadTimeout("timeout")
 
-    monkeypatch.setattr(api, "get_purchase_orders_page", timeout)
+    monkeypatch.setattr(api, "get_order_by_cnpj_fornecedor", timeout)
 
     with pytest.raises(HTTPException) as exc:
         await api.list_purchase_orders(
@@ -1233,6 +1228,77 @@ def test_page_size_above_limit_is_rejected_by_api(monkeypatch):
         response = client.get("/api/v1/xml/validacao/10/purchase-orders?page_size=51")
 
     assert response.status_code == 422
+
+
+@pytest.mark.anyio
+async def test_order_candidates_are_ranked_globally_before_pagination(monkeypatch):
+    api = __import__("app.modules.xml_import.api", fromlist=["*"])
+    tracking = make_tracking()
+    tracking.xml_import.items = [object(), object()]
+    low = make_order("PO-LOW", valor=100)
+    high = make_order("PO-HIGH", valor=200)
+
+    monkeypatch.setattr(
+        api, "TrackingService", lambda session, client: FakeTrackingService(tracking)
+    )
+    monkeypatch.setattr(api, "OutBoxService", FakeOutboxService)
+
+    class FakeSettingsService:
+        def __init__(self, session):
+            pass
+
+        async def get_consumption_cfops(self):
+            return ["1556"]
+
+    class FakeMatcher:
+        score_minimo = Decimal("0.90")
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def _normalizar_nf(self, xml):
+            return {}
+
+        async def _normalizar_pedido(self, order):
+            return {"raw": order, "itens": [{}]}
+
+        def _score_candidates(self, nf, candidates):
+            return [
+                {
+                    "raw": high,
+                    "score": Decimal("0.95"),
+                    "atribuicoes": [1, 2],
+                    "itens": [{}, {}],
+                    "linhas_incompativeis": False,
+                },
+                {
+                    "raw": low,
+                    "score": Decimal("0.40"),
+                    "atribuicoes": [1],
+                    "itens": [{}, {}],
+                    "linhas_incompativeis": True,
+                },
+            ]
+
+    async def supplier_orders(**kwargs):
+        return [low, high]
+
+    monkeypatch.setattr(api, "ApplicationSettingsService", FakeSettingsService)
+    monkeypatch.setattr(api, "XMLMatcher", FakeMatcher)
+    monkeypatch.setattr(api, "get_order_by_cnpj_fornecedor", supplier_orders)
+
+    response = await api.list_purchase_orders(
+        xml_id=10,
+        page=1,
+        page_size=1,
+        cursor=None,
+        session=FakeSession(),
+        x3_client=None,
+    )
+
+    assert response.orders[0].numero == "PO-HIGH"
+    assert response.orders[0].is_best_match is True
+    assert response.has_more is True
 
 
 def test_purchase_order_items_endpoint_is_available_via_http(monkeypatch):

@@ -9,8 +9,10 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
   <link rel="stylesheet" href="{{ url_for('static', path='css/xmls.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', path='css/app.css') }}">
 </head>
 <body>
+  {% include "partials/app_nav.html" %}
   <div class="container">
     <!-- Header -->
     <header class="header">
@@ -94,8 +96,26 @@
           <i class="fas fa-clock"></i>
         </div>
         <div class="summary-info">
-          <span class="summary-value" id="totalPending">0</span>
-          <span class="summary-label">Pendentes</span>
+          <span class="summary-value" id="totalProcessing">0</span>
+          <span class="summary-label">Em processamento</span>
+        </div>
+      </div>
+      <div class="summary-card found">
+        <div class="summary-icon">
+          <i class="fas fa-hand-pointer"></i>
+        </div>
+        <div class="summary-info">
+          <span class="summary-value" id="totalDecision">0</span>
+          <span class="summary-label">Aguardando decisão</span>
+        </div>
+      </div>
+      <div class="summary-card created">
+        <div class="summary-icon">
+          <i class="fas fa-triangle-exclamation"></i>
+        </div>
+        <div class="summary-info">
+          <span class="summary-value" id="totalError">0</span>
+          <span class="summary-label">Com erro</span>
         </div>
       </div>
       <div class="summary-card success">
@@ -103,17 +123,24 @@
           <i class="fas fa-check-circle"></i>
         </div>
         <div class="summary-info">
-          <span class="summary-value" id="totalValidated">0</span>
-          <span class="summary-label">Validados</span>
+          <span class="summary-value" id="totalCompleted">0</span>
+          <span class="summary-label">Concluídas</span>
         </div>
       </div>
-      <div class="summary-card warning">
-        <div class="summary-icon">
-          <i class="fas fa-exclamation-triangle"></i>
+    </section>
+
+    <section class="background-processing">
+      <div class="background-processing-header">
+        <div>
+          <h2><i class="fas fa-wave-square"></i> Processamento em segundo plano</h2>
+          <p>Notas na fila e em execução no Outbox.</p>
         </div>
-        <div class="summary-info">
-          <span class="summary-value" id="totalDivergent">0</span>
-          <span class="summary-label">Divergentes</span>
+        <span id="backgroundUpdated">Atualizando...</span>
+      </div>
+      <div id="backgroundList" class="background-list">
+        <div class="background-empty">
+          <i class="fas fa-check-circle"></i>
+          Nenhuma operação ativa no momento.
         </div>
       </div>
     </section>

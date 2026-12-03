@@ -1,3 +1,4 @@
+import asyncio
 import json
 import re
 from decimal import Decimal
@@ -15,11 +16,13 @@ from app.modules.application_settings.service import ApplicationSettingsService
 
 from app.modules.outbox.schemas.db_schema import OutboxEventCreate, OutBoxPayload
 from app.modules.outbox.service import OutBoxService
+from app.modules.outbox.repository import OutBoxEventRepository
 from app.modules.reception.service import ReceptionService
 from app.modules.tracking.schemas.domain import ValidacaoResponseSchema
 from app.modules.tracking.schemas.respost import RecebidosRespostListSchema
 from app.modules.tracking.service import (
     TrackingService,
+    build_tracking_timeline,
     can_unlink_purchase_order,
 )
 from app.modules.xml_import.deps import file_extract
@@ -29,9 +32,9 @@ from app.modules.xml_import.exceptions.exceptions import (
 )
 from app.modules.xml_import.integrations.x3.http.query import (
     InvalidOrderCursorError,
+    get_order_by_cnpj_fornecedor,
     get_order_by_order_number,
     get_order_summary_for_supplier,
-    get_purchase_orders_page,
 )
 from app.modules.xml_import.rules import map_validacao_response
 from app.modules.xml_import.schemas.nfe_55_schema import ActionRequest, NFeSchema
@@ -243,7 +246,11 @@ async def validacao(
     if not tracking or not tracking.xml_import:
         return {"type": "not_found"}
 
-    return map_validacao_response(tracking)
+    result = map_validacao_response(tracking)
+    events = await OutBoxEventRepository(session).list_by_tracking_ids([xml_id])
+    return result.model_copy(
+        update={"timeline": build_tracking_timeline(tracking, events)}
+    )
 
 
 @router.get(
@@ -278,11 +285,9 @@ async def list_purchase_orders(
         )
 
     try:
-        result = await get_purchase_orders_page(
+        all_orders = await get_order_by_cnpj_fornecedor(
             cnpj_fornecedor=xml_import.cnpj_emissor,
             client=x3_client,
-            page_size=page_size,
-            cursor=cursor,
         )
     except InvalidOrderCursorError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -299,22 +304,73 @@ async def list_purchase_orders(
             detail="O ERP retornou uma resposta inválida para os pedidos",
         ) from exc
 
-    return PurchaseOrdersPageSchema(
-        orders=[
+    xml_items = getattr(xml_import, "items", [])
+    if xml_items:
+        consumption_cfops = await ApplicationSettingsService(
+            session
+        ).get_consumption_cfops()
+        matcher = XMLMatcher(client=x3_client, consumption_cfops=consumption_cfops)
+        nf = matcher._normalizar_nf(xml_import)
+        candidates = await asyncio.gather(
+            *[matcher._normalizar_pedido(order) for order in all_orders]
+        )
+        normalized = [candidate for candidate in candidates if candidate]
+        scored = matcher._score_candidates(nf, normalized)
+        by_order = {item["raw"].pedido: item for item in scored}
+    else:
+        by_order = {}
+        matcher = None
+    ranked = []
+    for order in all_orders:
+        score = by_order.get(order.pedido)
+        if score:
+            matched_items = len(score.get("atribuicoes") or [])
+            total_items = max(len(xml_items), len(score.get("itens") or []))
+            compatibility_score = score["score"]
+            match_status = (
+                "compatible"
+                if matcher and compatibility_score >= matcher.score_minimo
+                and not score.get("linhas_incompativeis")
+                else "divergent"
+                if matched_items
+                else "without_match"
+            )
+        else:
+            matched_items = 0
+            total_items = max(len(xml_items), 1)
+            compatibility_score = None
+            match_status = "not_calculated"
+        ranked.append(
             PurchaseOrderOptionSchema(
                 numero=order.pedido,
                 data_pedido=order.data_recebimento,
                 codigo_fornecedor=order.codigo_fornecedor,
                 valor_total=order.valor,
                 operacao_fiscal=order.operacao_fiscal,
+                compatibility_score=compatibility_score,
+                matched_items=matched_items,
+                divergent_items=max(0, total_items - matched_items),
+                match_status=match_status,
             )
-            for order in result.orders
-        ],
+        )
+    ranked.sort(
+        key=lambda item: (
+            item.compatibility_score is not None,
+            item.compatibility_score or Decimal(0),
+        ),
+        reverse=True,
+    )
+    start = (page - 1) * page_size
+    end = start + page_size
+    for index, item in enumerate(ranked):
+        item.is_best_match = index == 0 and item.compatibility_score is not None
+    return PurchaseOrdersPageSchema(
+        orders=ranked[start:end],
         page=page,
         page_size=page_size,
-        has_more=result.next_cursor is not None,
-        next_cursor=result.next_cursor,
-        total_results=result.total_results,
+        has_more=end < len(ranked),
+        next_cursor=None,
+        total_results=len(ranked),
     )
 
 

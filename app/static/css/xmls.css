@@ -244,7 +244,7 @@ body {
 
 .summary-section {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 16px;
   margin-bottom: 24px;
 }
@@ -264,6 +264,97 @@ body {
 .summary-card:hover {
   transform: translateY(-2px);
   box-shadow: var(--shadow-md);
+}
+
+.background-processing {
+  background: var(--app-surface, #fff);
+  border: 1px solid var(--app-border, #dfe7f1);
+  border-radius: 14px;
+  margin-bottom: 24px;
+  padding: 20px;
+}
+
+.background-processing-header {
+  align-items: flex-start;
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+
+.background-processing-header h2 {
+  color: var(--app-navy, #0b1f3a);
+  font-size: 1.05rem;
+}
+
+.background-processing-header p,
+.background-processing-header span {
+  color: var(--app-muted, #667085);
+  font-size: 0.78rem;
+}
+
+.background-list {
+  display: grid;
+  gap: 10px;
+}
+
+.background-item {
+  align-items: center;
+  background: #f8fbff;
+  border: 1px solid #e6edf6;
+  border-left: 4px solid var(--app-blue, #2563eb);
+  border-radius: 10px;
+  cursor: pointer;
+  display: grid;
+  gap: 18px;
+  grid-template-columns: minmax(180px, 0.8fr) 2fr auto;
+  padding: 14px 16px;
+}
+
+.background-item-main,
+.background-item-main span {
+  display: block;
+}
+
+.background-item-main span,
+.background-item p,
+.background-time {
+  color: var(--app-muted, #667085);
+  font-size: 0.8rem;
+}
+
+.background-stage {
+  color: var(--app-navy, #0b1f3a);
+  font-size: 0.82rem;
+  font-weight: 750;
+}
+
+.background-item p {
+  margin: 2px 0;
+}
+
+.retry-text {
+  color: var(--app-amber, #c47a09) !important;
+}
+
+.background-empty {
+  color: var(--app-muted, #667085);
+  padding: 20px;
+  text-align: center;
+}
+
+tr.status-changed {
+  animation: rowHighlight 2.2s ease;
+}
+
+@keyframes rowHighlight {
+  0% { background: #fff7d6; }
+  100% { background: transparent; }
+}
+
+@media (max-width: 900px) {
+  .background-item {
+    grid-template-columns: 1fr;
+  }
 }
 
 .summary-card.total {

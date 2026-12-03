@@ -1,0 +1,15 @@
+<nav class="app-nav" aria-label="Navegação principal">
+  <a class="app-brand" href="{{ url_for('index') }}">
+    <span class="app-brand-mark"><i class="fas fa-file-invoice"></i></span>
+    <span>
+      <strong>Diatom NF</strong>
+      <small>Gestão fiscal integrada</small>
+    </span>
+  </a>
+  <div class="app-nav-links">
+    <a href="{{ url_for('index') }}">Notas fiscais</a>
+    <a href="{{ url_for('upload') }}">Enviar XMLs</a>
+    <a href="{{ url_for('settings_page') }}">Configurações</a>
+    <a href="{{ url_for('integration_monitoring_page') }}">Integrações X3</a>
+  </div>
+</nav>

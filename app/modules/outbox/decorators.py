@@ -11,6 +11,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.enums.fiscal_status import FiscalDocumentStatus
 from app.core.integrations.x3 import X3HttpClient
 from app.core.logging import logger
+from app.modules.integration_monitoring.diagnostics import (
+    reset_x3_context,
+    start_x3_context,
+    update_x3_context,
+)
 from app.db import models  # noqa F401
 from app.db.session import SessionProd
 from app.modules.outbox.model import OutBoxEventModel, OutboxStatus
@@ -150,6 +155,15 @@ def outbox_job(
                     event=event,
                     tracking_model=tracking_model,
                 )
+                context_token = start_x3_context(
+                    tracking_id=event.tracking_id,
+                    outbox_event_id=event.id,
+                    operation=event.event_type,
+                )
+                if tracking_model and tracking_model.purchase_order:
+                    update_x3_context(
+                        order_number=tracking_model.purchase_order.order
+                    )
 
                 try:
                     start_time = time.time()
@@ -238,6 +252,8 @@ def outbox_job(
                             )
 
                         logger.error(f"Erro ao commitar transação: {e}")
+                    finally:
+                        reset_x3_context(context_token)
 
         return wrapper
 

@@ -484,6 +484,54 @@ async def test_order_created_updates_local_lines_and_enqueues_reception(monkeypa
 
 
 @pytest.mark.anyio
+async def test_order_created_retry_recovers_missing_reception_event(monkeypatch):
+    created_events = []
+    xml_model = SimpleNamespace(id=5)
+    tracking = SimpleNamespace(
+        id=10,
+        tracking_code="DOC001",
+        status=FiscalDocumentStatus.PRODUCT_CREATE,
+        purchase_order=SimpleNamespace(order="PO100", was_created=True),
+    )
+
+    class FakeXMLImportService:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def find_by_tracking_id(self, tracking_id):
+            return xml_model
+
+    class FakeSession:
+        def add(self, model):
+            pass
+
+        async def commit(self):
+            pass
+
+    class FakeOutboxService:
+        async def list_active_by_tracking(self, tracking_id, event_types):
+            return []
+
+        async def create(self, event):
+            created_events.append(event)
+
+    monkeypatch.setattr(jobs, "XMLImportService", FakeXMLImportService)
+    event = SimpleNamespace(
+        event=SimpleNamespace(id=99, tracking_id=10),
+        session=FakeSession(),
+        x3_client=None,
+        tracking_model=tracking,
+        outbox_service=FakeOutboxService(),
+    )
+
+    await jobs.order_created.__wrapped__(event)
+
+    assert len(created_events) == 1
+    assert created_events[0].event_type == "receipt_created"
+    assert tracking.status == FiscalDocumentStatus.ORDER_CREATED
+
+
+@pytest.mark.anyio
 async def test_saved_manual_associations_are_reused_when_confirming_order(
     monkeypatch,
 ):

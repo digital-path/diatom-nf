@@ -518,7 +518,8 @@ function tryParseJson(text) {
 }
 
 function showResults(success, error, warning, total) {
-  document.getElementById('processingStatus').textContent = 'Upload concluido!';
+  document.getElementById('processingStatus').textContent =
+    'Arquivos recebidos e encaminhados para processamento em segundo plano.';
   document.getElementById('processingActions').classList.remove('hidden');
 
   document.getElementById('resultSuccess').textContent = success;
@@ -532,7 +533,8 @@ function showResults(success, error, warning, total) {
   if (error === 0 && warning === 0) {
     header.className = 'results-header success';
     icon.className = 'fas fa-check-circle';
-    subtitle.textContent = 'Todos os arquivos foram enviados com sucesso';
+    subtitle.textContent =
+      'Recebemos seus arquivos. As notas foram encaminhadas para processamento em segundo plano. Você pode acompanhar o andamento na tela principal.';
   } else if (success === 0) {
     header.className = 'results-header error';
     icon.className = 'fas fa-times-circle';

@@ -555,6 +555,10 @@ async def receipt_created(event: OutboxContext) -> None:
         )
         return
 
+    tracking_model.status = FiscalDocumentStatus.RECEPTION_PROCESSING
+    session.add(tracking_model)
+    await session.commit()
+
     order = tracking_model.purchase_order.order
 
     xml_import_service = XMLImportService(session=session, client=client)
@@ -731,9 +735,33 @@ async def order_created(event: OutboxContext) -> None:
 
     xml_import_model = await xml_import_service.find_by_tracking_id(evento.tracking_id)
     if tracking_model.purchase_order and tracking_model.purchase_order.was_created:
+        active = await event.outbox_service.list_active_by_tracking(
+            tracking_id=tracking_model.id,
+            event_types={
+                OutboxEventType.RECEIPT_CREATED.value,
+                OutboxEventType.BILLING_CREATED.value,
+            },
+        )
+        if not active:
+            await event.outbox_service.create(
+                OutboxEventCreate(
+                    aggregate_type="tracking_model",
+                    aggregate_id=tracking_model.id,
+                    enqued_by="order_created_recovery",
+                    tracking_id=tracking_model.id,
+                    event_type=OutboxEventType.RECEIPT_CREATED,
+                    payload=OutBoxPayload(
+                        quotation_id=tracking_model.id,
+                        quotation_number=tracking_model.tracking_code,
+                    ),
+                )
+            )
+            tracking_model.status = FiscalDocumentStatus.ORDER_CREATED
+            session.add(tracking_model)
+            await session.commit()
         logger.info(
-            f"Pedido {tracking_model.purchase_order.order} já foi criado para "
-            f"a nota {xml_import_model.id}; evento não será duplicado"
+            f"Pedido {tracking_model.purchase_order.order} já existe; "
+            "recepção garantida e pedido não será duplicado"
         )
         return
 
@@ -807,6 +835,9 @@ async def billing_created(event: OutboxContext) -> None:
     )
 
     sage_iva = SageX3ValidateInvoiceHandler(client=client)
+    tracking_model.status = FiscalDocumentStatus.BILLING_PROCESSING
+    session.add(tracking_model)
+    await session.commit()
 
     faturamento = await billing_service.verify_billing(
         reception_code=tracking_model.reception.reception_code
@@ -868,17 +899,14 @@ async def billing_created(event: OutboxContext) -> None:
         await session.commit()
 
     # ---------------------------------------------------------
-    # Atualiza status
-    # ---------------------------------------------------------
-    tracking_model.status = FiscalDocumentStatus.PROCESS_COMPLETED
-    session.add(tracking_model)
-
-    # ---------------------------------------------------------
     # Sempre envia Sage IVA
     # ---------------------------------------------------------
     sage_iva.set_field("FATCOMPRA", faturamento)
 
     await sage_iva.send_request()
+    tracking_model.status = FiscalDocumentStatus.PROCESS_COMPLETED
+    session.add(tracking_model)
+    await session.commit()
 
 
 async def _remove_order_lines(

@@ -9,10 +9,12 @@ from app.core.enums.fiscal_status import FiscalDocumentStatus
 from app.core.enums.pedido import OrderSearchStatus
 from app.core.enums.xml_import_status import XMLStatus
 from app.modules.tracking.service import (
+    _processing_state,
     can_unlink_purchase_order,
     resolve_order_search_status,
     tracking_to_dict,
 )
+from app.modules.outbox.model import OutboxStatus
 from app.modules.xml_import.rules import map_validacao_response
 from app.workers import jobs
 
@@ -138,6 +140,50 @@ def test_validation_response_marks_async_order_operation_in_progress():
     )
 
     assert response.operation_in_progress is True
+
+
+@pytest.mark.parametrize(
+    ("event_status", "expected_active", "expected_text"),
+    [
+        (OutboxStatus.PENDING, True, "Aguardando processamento"),
+        (OutboxStatus.PROCESSING, True, "Enviando"),
+        (OutboxStatus.FAILED, True, "tentará novamente"),
+        (OutboxStatus.ABANDONED, False, "interrompido"),
+    ],
+)
+def test_outbox_state_drives_real_processing_indicator(
+    event_status, expected_active, expected_text
+):
+    tracking = make_tracking(
+        FiscalDocumentStatus.ORDER_CREATED,
+        order="C00061603",
+    )
+    event = SimpleNamespace(
+        event_type="receipt_created",
+        status=event_status,
+        error_message="Falha definitiva no X3",
+    )
+
+    stage, description, active = _processing_state(tracking, event)
+
+    assert active is expected_active
+    assert expected_text in stage or expected_text in description
+
+
+def test_completed_note_is_not_active():
+    tracking = make_tracking(
+        FiscalDocumentStatus.PROCESS_COMPLETED,
+        order="C00061603",
+    )
+    event = SimpleNamespace(
+        event_type="billing_created",
+        status=OutboxStatus.PROCESSED,
+        error_message=None,
+    )
+
+    _, _, active = _processing_state(tracking, event)
+
+    assert active is False
 
 
 def test_order_status_is_used_in_desktop_and_mobile_rendering():

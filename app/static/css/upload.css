@@ -551,7 +551,7 @@ body {
 
 .progress-fill {
   height: 100%;
-  background: linear-gradient(90deg, var(--color-primary), #60a5fa);
+  background: var(--app-blue, #2563eb);
   border-radius: 4px;
   width: 0%;
   transition: width 0.3s ease;
@@ -659,17 +659,17 @@ body {
 }
 
 .results-header.success {
-  background: linear-gradient(135deg, var(--color-success), #059669);
+  background: var(--app-green, #0f9f6e);
   color: white;
 }
 
 .results-header.partial {
-  background: linear-gradient(135deg, var(--color-warning), #d97706);
+  background: var(--app-amber, #c47a09);
   color: white;
 }
 
 .results-header.error {
-  background: linear-gradient(135deg, var(--color-error), #dc2626);
+  background: var(--app-red, #d92d20);
   color: white;
 }
 

@@ -9,8 +9,10 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="{{ url_for('static', path='css/validacao.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', path='css/app.css') }}">
 </head>
 <body>
+  {% include "partials/app_nav.html" %}
   <div class="container">
     <!-- Header -->
     <header class="header">
@@ -58,6 +60,16 @@
     <!-- Status da Validação -->
     <section class="status-section content-section" id="statusSection">
       <!-- Preenchido via JavaScript -->
+    </section>
+
+    <section class="timeline-section content-section" id="timelineSection">
+      <div class="card">
+        <div class="card-header">
+          <i class="fas fa-timeline"></i>
+          <h2>Linha do tempo do processamento</h2>
+        </div>
+        <div class="card-body timeline-list" id="timelineList"></div>
+      </div>
     </section>
 
     <!-- Cards de Informações -->
@@ -179,6 +191,8 @@
                     <th>Data</th>
                     <th>Fornecedor</th>
                     <th>Valor Total</th>
+                    <th>Compatibilidade</th>
+                    <th>Itens</th>
                     <th>Ações</th>
                   </tr>
                 </thead>

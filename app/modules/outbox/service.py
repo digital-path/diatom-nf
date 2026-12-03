@@ -44,6 +44,10 @@ class OutBoxService:
             event_types=event_types,
         )
 
+    async def list_by_tracking_ids(self, tracking_ids: list[int]):
+        """Lista eventos para as notas informadas."""
+        return await self.repository.list_by_tracking_ids(tracking_ids)
+
     async def mark_processed(self, event: OutBoxEventModel) -> OutboxEventRead:
         return await self.repository.mark_processed(event)
 

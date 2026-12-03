@@ -655,6 +655,51 @@ function renderAction(validationResult) {
   //   '</div>';
 }
 
+/**
+ * Renderiza a linha do tempo real retornada pelo backend.
+ *
+ * @param {Array<Object>} timeline Etapas com início, fim, status e erros.
+ * @returns {void}
+ */
+function renderTimeline(timeline) {
+  var container = document.getElementById('timelineList');
+  if (!container) return;
+  container.innerHTML = (timeline || []).map(function (item) {
+    var icon = {
+      completed: 'fa-check',
+      current: 'fa-spinner fa-spin',
+      waiting: 'fa-clock',
+      retry: 'fa-rotate-right',
+      error: 'fa-triangle-exclamation',
+      not_applicable: 'fa-minus'
+    }[item.status] || 'fa-circle';
+    var times = [];
+    if (item.started_at) {
+      times.push('Início ' + new Date(item.started_at).toLocaleString('pt-BR'));
+    }
+    if (item.finished_at) {
+      times.push('Fim ' + new Date(item.finished_at).toLocaleString('pt-BR'));
+    }
+    if (item.duration_ms != null) {
+      times.push(formatDuration(item.duration_ms));
+    }
+    return '<div class="timeline-item ' + escapeHtml(item.status) + '">' +
+      '<span class="timeline-marker"><i class="fas ' + icon + '"></i></span>' +
+      '<div class="timeline-content"><strong>' + escapeHtml(item.title) +
+      '</strong><p>' + escapeHtml(item.description) + '</p>' +
+      (times.length ? '<small>' + escapeHtml(times.join(' · ')) + '</small>' : '') +
+      (item.error ? '<div class="timeline-error">' + escapeHtml(item.error) + '</div>' : '') +
+      '</div></div>';
+  }).join('');
+}
+
+function formatDuration(milliseconds) {
+  var seconds = Math.max(0, Math.round(Number(milliseconds) / 1000));
+  if (seconds < 60) return seconds + ' s';
+  var minutes = Math.floor(seconds / 60);
+  return minutes + ' min ' + (seconds % 60) + ' s';
+}
+
 function renderUserActions(validationResult, canUnlinkOrder) {
   var container = document.getElementById('userActionsButtons');
   var buttonsHtml = '';
@@ -851,6 +896,7 @@ function loadValidationData(data) {
 
   // Renderizar componentes
   renderStatus(validationResult);
+  renderTimeline(data.timeline || []);
   renderComparison(data.xml, data.erp, data.found);
   renderTotals(data.xml, data.erp, data.found);
   renderAction(validationResult);
@@ -979,13 +1025,30 @@ function loadPurchaseOrders(cursor) {
 function renderPurchaseOrderRows(orders) {
   var body = document.getElementById('orderSelectionBody');
   body.innerHTML = orders.map(function (order, index) {
-    return '<tr class="order-main-row" data-order-row="' + index + '">' +
-      '<td><strong>' + escapeHtml(order.numero) + '</strong></td>' +
+    var score = order.compatibility_score == null
+      ? 'Não calculável'
+      : (Number(order.compatibility_score) * 100).toFixed(1) + '%';
+    var matchStatus = {
+      compatible: 'Compatível',
+      divergent: 'Divergente',
+      without_match: 'Sem correspondência',
+      not_calculated: 'Não calculado'
+    }[order.match_status] || order.match_status;
+    return '<tr class="order-main-row ' + (order.is_best_match ? 'best-match' : '') +
+      '" data-order-row="' + index + '">' +
+      '<td><strong>' + escapeHtml(order.numero) + '</strong>' +
+      (order.is_best_match
+        ? '<span class="best-match-badge"><i class="fas fa-star"></i> Melhor correspondência</span>'
+        : '') + '</td>' +
       '<td>' + escapeHtml(formatOrderDate(order.data_pedido)) + '</td>' +
       '<td>' + escapeHtml(order.codigo_fornecedor) + '</td>' +
       '<td>' + (order.valor_total == null
         ? 'N/A'
         : escapeHtml(formatCurrency(Number(order.valor_total)))) + '</td>' +
+      '<td><strong>' + escapeHtml(score) + '</strong><span class="order-item-meta">' +
+      escapeHtml(matchStatus) + '</span></td>' +
+      '<td>' + escapeHtml(order.matched_items || 0) + ' compatível(is) · ' +
+      escapeHtml(order.divergent_items || 0) + ' divergente(s)</td>' +
       '<td><div class="order-actions">' +
       '<button type="button" class="order-items-toggle-btn" data-order-index="' +
       index + '" aria-expanded="false" aria-controls="order-items-' + index + '">' +
@@ -996,7 +1059,7 @@ function renderPurchaseOrderRows(orders) {
       '</tr>' +
       '<tr class="order-details-row hidden" id="order-items-' + index +
       '" data-order-details-index="' + index + '">' +
-      '<td colspan="5">' +
+      '<td colspan="7">' +
       '<div class="order-details-content" aria-live="polite"></div>' +
       '</td>' +
       '</tr>';

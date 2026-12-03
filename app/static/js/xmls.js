@@ -11,6 +11,8 @@ let xmlsData = [];
 let currentPage = 1;
 const itemsPerPage = 10;
 let filteredData = [];
+let refreshTimer = null;
+let previousStatuses = {};
 
 // ==========================================
 // FUNÇÕES UTILITÁRIAS
@@ -53,14 +55,32 @@ async function fetchXmls() {
       valorTotal: xml.valor_total,
       dataRecebimento: xml.data_recebimento,
       status: xml.status
+      ,
+      statusInterno: xml.status_interno,
+      processingStage: xml.processing_stage,
+      processingDescription: xml.processing_description,
+      processingError: xml.processing_error,
+      outboxStatus: xml.outbox_status,
+      outboxEventType: xml.outbox_event_type,
+      retryAt: xml.retry_at,
+      isActive: xml.is_active === true,
+      updatedAt: xml.updated_at
     }));
 
     filteredData = [...xmlsData];
-    currentPage = 1;
-
-    updateSummary();
+    const preservedPage = currentPage;
+    applyFilters();
+    currentPage = Math.min(
+      preservedPage,
+      Math.max(1, Math.ceil(filteredData.length / itemsPerPage))
+    );
     renderTable();
     renderPagination();
+    previousStatuses = Object.fromEntries(
+      xmlsData.map(xml => [xml.id, `${xml.statusInterno}:${xml.outboxStatus}`])
+    );
+    document.getElementById('backgroundUpdated').textContent =
+      'Atualizado às ' + new Date().toLocaleTimeString('pt-BR');
   } catch (error) {
     console.error(error);
 
@@ -68,6 +88,8 @@ async function fetchXmls() {
     updateSummary();
     renderTable();
     renderPagination();
+  } finally {
+    scheduleRefresh();
   }
 }
 
@@ -93,8 +115,8 @@ function formatChave(chave) {
 function getStatusConfig(status) {
   const configs = {
     processando: {
-      label: 'Pendente',
-      icon: 'fa-clock'
+      label: 'Em processamento',
+      icon: 'fa-spinner fa-spin'
     },
 
     processing: {
@@ -145,6 +167,13 @@ function getStatusConfig(status) {
 }
 
 function getStatusPrincipalConfig(xml) {
+  if (xml.processingStage) {
+    return {
+      label: xml.processingStage,
+      icon: xml.isActive ? 'fa-spinner fa-spin' : 'fa-circle-info',
+      class: xml.isActive ? 'pesquisando' : (xml.status || 'pendente')
+    };
+  }
   const configs = {
     aguardando_pesquisa: { icon: 'fa-hourglass-half', class: 'aguardando_pesquisa' },
     pesquisando: { icon: 'fa-spinner fa-spin', class: 'pesquisando' },
@@ -191,8 +220,10 @@ function renderTable() {
     const statusPrincipal = getStatusPrincipalConfig(xml);
     const orderStatusClass = `pedido-status-${xml.pedidoStatus || 'aguardando_pesquisa'}`;
     const orderLabel = xml.pedidoErp || xml.pedidoStatusLabel || 'Aguardando pesquisa';
+    const changed = previousStatuses[xml.id] &&
+      previousStatuses[xml.id] !== `${xml.statusInterno}:${xml.outboxStatus}`;
     return `
-      <tr onclick="openXmlDetails(${xml.id})" data-id="${xml.id}">
+      <tr class="${changed ? 'status-changed' : ''}" onclick="openXmlDetails(${xml.id})" data-id="${xml.id}">
         <td>
           <div class="status-container">
             <span class="status-badge ${statusPrincipal.class}">
@@ -295,10 +326,59 @@ function renderTable() {
 
 function updateSummary() {
   document.getElementById('totalXmls').textContent = filteredData.length;
-  document.getElementById('totalPending').textContent = filteredData.filter(x => x.status === 'pendente').length;
-  document.getElementById('totalValidated').textContent = filteredData.filter(x => x.status === 'validado').length;
-  document.getElementById('totalDivergent').textContent = filteredData.filter(x => x.status === 'divergente').length;
+  document.getElementById('totalProcessing').textContent = filteredData.filter(
+    x => x.isActive || ['PRODUCT_CREATE', 'ORDER_SEARCHING', 'RECEPTION_PROCESSING', 'BILLING_PROCESSING'].includes(x.statusInterno)
+  ).length;
+  document.getElementById('totalDecision').textContent = filteredData.filter(
+    x => ['ORDER_SELECTION_PENDING', 'ORDER_NOT_FOUND', 'ORDER_READY'].includes(x.statusInterno)
+  ).length;
+  document.getElementById('totalError').textContent = filteredData.filter(
+    x => x.statusInterno === 'ERROR' || x.outboxStatus === 'ABANDONED' || x.outboxStatus === 'FAILED'
+  ).length;
+  document.getElementById('totalCompleted').textContent = filteredData.filter(
+    x => x.statusInterno === 'PROCESS_COMPLETED'
+  ).length;
   document.getElementById('listCount').textContent = `${filteredData.length} registros`;
+  renderBackgroundProcessing();
+}
+
+function renderBackgroundProcessing() {
+  const container = document.getElementById('backgroundList');
+  if (!container) return;
+  const active = xmlsData.filter(
+    xml => xml.isActive || ['PRODUCT_CREATE', 'ORDER_SEARCHING', 'RECEPTION_PROCESSING', 'BILLING_PROCESSING'].includes(xml.statusInterno)
+  );
+  if (!active.length) {
+    container.innerHTML =
+      '<div class="background-empty"><i class="fas fa-check-circle"></i> ' +
+      'Nenhuma operação ativa no momento.</div>';
+    return;
+  }
+  container.innerHTML = active.map(xml =>
+    '<article class="background-item" onclick="openXmlDetails(' + xml.id + ')">' +
+    '<div class="background-item-main"><strong>NF ' + xml.numero + '</strong>' +
+    '<span>' + xml.fornecedor + ' · ' + formatCurrency(xml.valorTotal) + '</span></div>' +
+    '<div><span class="background-stage">' + escapeHtml(xml.processingStage || xml.status) + '</span>' +
+    '<p>' + escapeHtml(xml.processingDescription || '') + '</p>' +
+    (xml.retryAt ? '<p class="retry-text">Nova tentativa prevista para ' +
+      formatDate(xml.retryAt) + '</p>' : '') +
+    (xml.processingError ? '<p class="retry-text">' + escapeHtml(xml.processingError) + '</p>' : '') +
+    '</div><div class="background-time">Recebida ' + formatDate(xml.dataRecebimento) + '</div>' +
+    '</article>'
+  ).join('');
+}
+
+function scheduleRefresh() {
+  if (refreshTimer) clearTimeout(refreshTimer);
+  const hasActive = xmlsData.some(xml => xml.isActive);
+  refreshTimer = setTimeout(fetchXmls, hasActive ? 4000 : 20000);
+}
+
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replaceAll('&', '&amp;').replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;').replaceAll('"', '&quot;')
+    .replaceAll("'", '&#039;');
 }
 
 // ==========================================

@@ -19,6 +19,7 @@ class Config(BaseSettings):
     xml_match_min_margin: Decimal = Field(default=Decimal("0.10"), ge=0, le=1)
     purchase_order_page_size: int = Field(default=25, ge=1, le=50)
     purchase_order_max_page_size: int = Field(default=50, ge=1, le=50)
+    x3_monitor_access_token: str | None = None
     model_config = SettingsConfigDict(
         env_file=".env", env_file_encoding="utf-8", extra="ignore"
     )

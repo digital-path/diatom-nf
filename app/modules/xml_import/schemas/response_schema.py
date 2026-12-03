@@ -17,6 +17,11 @@ class PurchaseOrderOptionSchema(BaseModel):
     codigo_fornecedor: str
     valor_total: Decimal | None
     operacao_fiscal: str | None
+    compatibility_score: Decimal | None = None
+    matched_items: int = 0
+    divergent_items: int = 0
+    match_status: str = "not_calculated"
+    is_best_match: bool = False
 
 
 class PurchaseOrdersPageSchema(BaseModel):

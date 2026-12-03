@@ -6,6 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Upload de XMLs - Sistema de Validacao</title>
   <link rel="stylesheet" href="{{ url_for('static', path='css/upload.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', path='css/app.css') }}">
   <style>
     /* Error Details Section Styles */
     .error-details-section {
@@ -137,14 +138,14 @@
       gap: 1rem;
       padding: 1rem 1.5rem;
       margin: 0 1.5rem 1.5rem;
-      background: linear-gradient(135deg, #fef3c7 0%, #fde68a 100%);
+      background: #fff8e8;
       border: 2px solid #f59e0b;
       border-radius: 12px;
       transition: all 0.3s ease;
     }
 
     .credit-card-toggle-section.active {
-      background: linear-gradient(135deg, #d1fae5 0%, #a7f3d0 100%);
+      background: #eafaf3;
       border-color: #10b981;
     }
 
@@ -219,7 +220,7 @@
     }
 
     .toggle-switch input:checked + .toggle-slider {
-      background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+      background: #0f9f6e;
     }
 
     .toggle-switch input:checked + .toggle-slider:before {
@@ -258,6 +259,7 @@
 </head>
 
 <body>
+  {% include "partials/app_nav.html" %}
   <div class="container">
     <!-- Header -->
     <header class="header">

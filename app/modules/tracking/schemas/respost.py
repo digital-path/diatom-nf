@@ -17,6 +17,15 @@ class RecebidosRespostSchema(BaseModel):
     cnpj: str
     valor_total: float
     data_recebimento: datetime
+    updated_at: datetime
+    status_interno: str
+    processing_stage: str
+    processing_description: str
+    processing_error: str | None = None
+    outbox_status: str | None = None
+    outbox_event_type: str | None = None
+    retry_at: datetime | None = None
+    is_active: bool = False
 
 
 class RecebidosRespostListSchema(BaseModel):

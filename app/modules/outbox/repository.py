@@ -112,6 +112,21 @@ class OutBoxEventRepository:
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
 
+    async def list_by_tracking_ids(
+        self,
+        tracking_ids: list[int],
+    ) -> list[OutBoxEventModel]:
+        """Retorna eventos das notas informadas em ordem cronológica reversa."""
+        if not tracking_ids:
+            return []
+        stmt = (
+            select(OutBoxEventModel)
+            .where(OutBoxEventModel.tracking_id.in_(tracking_ids))
+            .order_by(OutBoxEventModel.created_at.desc())
+        )
+        result = await self.session.execute(stmt)
+        return list(result.scalars().all())
+
     async def mark_processed(self, event: OutBoxEventModel) -> None:
         now = default_utc_now()
         event.status = OutboxStatus.PROCESSED

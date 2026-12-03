@@ -1,6 +1,7 @@
+from datetime import datetime
 from typing import Annotated, List, Optional
 
-from pydantic import AfterValidator, BaseModel
+from pydantic import AfterValidator, BaseModel, Field
 
 
 def format_ref(value):
@@ -55,6 +56,17 @@ class ERPSchema(BaseModel):
     numero_recepcao: Optional[str]
 
 
+class TimelineItemSchema(BaseModel):
+    stage: str
+    title: str
+    status: str
+    description: str
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    error: str | None = None
+    duration_ms: int | None = None
+
+
 class ValidacaoResponseSchema(BaseModel):
     xml: XMLSchema
     erp: ERPSchema
@@ -62,3 +74,4 @@ class ValidacaoResponseSchema(BaseModel):
     validationResult: ValidationResultSchema
     can_unlink_order: bool = False
     operation_in_progress: bool = False
+    timeline: list[TimelineItemSchema] = Field(default_factory=list)
