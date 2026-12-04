@@ -15,6 +15,14 @@ from app.workers.schemas.match import MatchExtra
 ROOT = Path(__file__).resolve().parents[1]
 
 
+class EmptySettingsService:
+    def __init__(self, *args, **kwargs):
+        pass
+
+    async def get_consumption_cfops(self):
+        return []
+
+
 def make_tracking(*, reception=None, billing=None):
     xml_import = SimpleNamespace(
         id=5,
@@ -337,6 +345,7 @@ async def test_manual_selection_remains_allowed_after_unlink(monkeypatch):
         ]
 
     monkeypatch.setattr(xml_api, "TrackingService", FakeTrackingService)
+    monkeypatch.setattr(xml_api, "ApplicationSettingsService", EmptySettingsService)
     monkeypatch.setattr(xml_api, "OutBoxService", FakeOutboxService)
     monkeypatch.setattr(
         xml_api,

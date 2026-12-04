@@ -9,6 +9,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
   <link rel="stylesheet" href="{{ url_for('static', path='css/app.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', path='css/admin_token.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', path='css/monitoramento_x3.css') }}">
 </head>
 <body>
@@ -20,9 +21,14 @@
         <h1>Monitoramento de Integrações X3</h1>
         <p>Todas as tentativas de comunicação, respostas e falhas persistidas.</p>
       </div>
-      <button id="btnRefresh" class="primary-button">
-        <i class="fas fa-rotate"></i> Atualizar
-      </button>
+      <div class="monitor-header-actions">
+        <button id="btnManageToken" class="secondary-button">
+          <i class="fas fa-key"></i> Token administrativo
+        </button>
+        <button id="btnRefresh" class="primary-button">
+          <i class="fas fa-rotate"></i> Atualizar
+        </button>
+      </div>
     </header>
 
     <section class="monitor-filters">
@@ -34,6 +40,8 @@
       <label class="checkbox-filter"><input id="filterErrors" type="checkbox"> Somente erros</label>
       <button id="btnApplyFilters" class="secondary-button">Aplicar filtros</button>
     </section>
+
+    <div id="monitorError" class="monitor-error hidden" role="alert"></div>
 
     <section class="monitor-list-card">
       <div class="monitor-list-header">
@@ -98,6 +106,7 @@
     <pre id="detailCode"></pre>
   </aside>
 
+  <script src="{{ url_for('static', path='js/admin_token.js') }}"></script>
   <script src="{{ url_for('static', path='js/monitoramento_x3.js') }}"></script>
 </body>
 </html>

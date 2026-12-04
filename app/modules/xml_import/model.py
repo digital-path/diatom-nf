@@ -9,6 +9,7 @@ from sqlalchemy import (
     Enum as SAEnum,
     ForeignKey,
     Integer,
+    JSON,
     Numeric,
     String,
     Text,
@@ -332,3 +333,32 @@ class ItemMatchResult(Base):
             status=status,
             yitf_status=yitf_status,
         )
+
+
+class XMLImportChangeModel(Base):
+    """Auditoria das correções administrativas aplicadas aos dados da NF-e."""
+
+    __tablename__ = "xml_import_change"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True, init=False)
+    xml_import_id: Mapped[int] = mapped_column(
+        ForeignKey("xml_import.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    tracking_id: Mapped[int] = mapped_column(
+        ForeignKey("document_tracking.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    requested_by: Mapped[str] = mapped_column(String(100), nullable=False)
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    changed_fields: Mapped[list[str]] = mapped_column(JSON, nullable=False)
+    old_values: Mapped[dict] = mapped_column(JSON, nullable=False)
+    new_values: Mapped[dict] = mapped_column(JSON, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+        init=False,
+    )

@@ -5,15 +5,6 @@ let currentPage = 1;
 let pageSize = 10;
 let totalPages = 1;
 
-function monitorToken() {
-  let token = sessionStorage.getItem('x3-monitor-token');
-  if (!token) {
-    token = window.prompt('Informe o token administrativo do monitoramento X3:') || '';
-    if (token) sessionStorage.setItem('x3-monitor-token', token);
-  }
-  return token;
-}
-
 function escapeHtml(value) {
   return String(value ?? '')
     .replaceAll('&', '&amp;').replaceAll('<', '&lt;')
@@ -42,12 +33,16 @@ function queryString() {
 }
 
 async function loadIntegrations() {
-  const response = await fetch('/api/v1/x3-integrations?' + queryString(), {
-    headers: { 'X-Monitor-Token': monitorToken() }
-  });
+  const errorBox = document.getElementById('monitorError');
+  errorBox.classList.add('hidden');
+  const response = await AdminToken.fetch('/api/v1/x3-integrations?' + queryString());
+  if (!response) return;
   const data = await response.json();
   if (!response.ok) {
-    alert(data.detail || 'Não foi possível carregar o monitoramento.');
+    errorBox.textContent = response.status === 503
+      ? 'O acesso administrativo não está configurado no servidor.'
+      : data.detail || 'Não foi possível carregar o monitoramento.';
+    errorBox.classList.remove('hidden');
     return;
   }
   const body = document.getElementById('monitorBody');
@@ -90,12 +85,15 @@ async function loadIntegrations() {
 }
 
 async function openDetail(id) {
-  const response = await fetch('/api/v1/x3-integrations/' + encodeURIComponent(id), {
-    headers: { 'X-Monitor-Token': monitorToken() }
-  });
+  const response = await AdminToken.fetch(
+    '/api/v1/x3-integrations/' + encodeURIComponent(id)
+  );
+  if (!response) return;
   const data = await response.json();
   if (!response.ok) {
-    alert(data.detail || 'Não foi possível abrir a comunicação.');
+    const errorBox = document.getElementById('monitorError');
+    errorBox.textContent = data.detail || 'Não foi possível abrir a comunicação.';
+    errorBox.classList.remove('hidden');
     return;
   }
   currentDetail = data;
@@ -170,6 +168,10 @@ function renderCode() {
 document.addEventListener('DOMContentLoaded', () => {
   loadIntegrations();
   document.getElementById('btnRefresh').addEventListener('click', loadIntegrations);
+  document.getElementById('btnManageToken').addEventListener('click', async () => {
+    await AdminToken.manage();
+    loadIntegrations();
+  });
   document.getElementById('btnApplyFilters').addEventListener('click', () => {
     currentPage = 1;
     loadIntegrations();
@@ -213,12 +215,15 @@ document.addEventListener('DOMContentLoaded', () => {
     event.preventDefault();
     const id = event.currentTarget.dataset.communicationId;
     if (!id) return;
-    const response = await fetch(
-      '/api/v1/x3-integrations/' + encodeURIComponent(id) + '/download',
-      { headers: { 'X-Monitor-Token': monitorToken() } }
+    const response = await AdminToken.fetch(
+      '/api/v1/x3-integrations/' + encodeURIComponent(id) +
+        '/download?kind=' + encodeURIComponent(currentCodeTab)
     );
+    if (!response) return;
     if (!response.ok) {
-      alert('Não foi possível baixar a comunicação.');
+      const errorBox = document.getElementById('monitorError');
+      errorBox.textContent = 'Não foi possível baixar a comunicação.';
+      errorBox.classList.remove('hidden');
       return;
     }
     const blob = await response.blob();

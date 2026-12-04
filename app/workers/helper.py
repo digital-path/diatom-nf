@@ -38,24 +38,19 @@ async def fetch_products(
         Executa consulta HTTP por meio do serviço de pedidos.
 
     Observações:
-        Falhas de consulta são registradas e convertidas em ``None`` para que o
-        chamador possa tentar criar o produto.
+        Falhas de comunicação ou resposta inválida são propagadas. Somente uma
+        consulta concluída sem resultados retorna ``None`` e permite o YITM.
     """
-    try:
-        product = await purchase_order_service.fetch_products(item.product_code)
-        if product:
-            product = product[0]
-            product = ProductCreate(
-                id=item.id,
-                quantity=item.quantity,
-                name=product["name"],
-                code=product["code"],
-            )
-            return product
-        return None
-    except Exception as e:
-        logger.error(f"Erro ao buscar produto: {e}")
-        return None
+    product = await purchase_order_service.fetch_products(item.product_code)
+    if product:
+        product = product[0]
+        return ProductCreate(
+            id=item.id,
+            quantity=item.quantity,
+            name=product["name"],
+            code=product["code"],
+        )
+    return None
 
 
 async def create_product(

@@ -7,6 +7,7 @@ from fastapi.responses import PlainTextResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.modules.integration_monitoring.content import detect_content_format
 from app.modules.integration_monitoring.schemas import X3IntegrationListSchema
 from app.modules.integration_monitoring.service import X3IntegrationService
 from app.shared.deps.db import get_session
@@ -89,27 +90,47 @@ async def integration_detail(
 @router.get("/{communication_id}/download")
 async def download_integration(
     communication_id: str,
+    kind: str = Query("both", pattern="^(request|response|both)$"),
     session: AsyncSession = Depends(get_session),
     _: None = Depends(require_x3_monitor_access),
 ):
-    """Disponibiliza a requisição e a resposta como arquivo de texto."""
+    """Disponibiliza o conteúdo original no formato real da comunicação."""
     detail = await X3IntegrationService(session).get_detail(communication_id)
     if not detail:
         raise HTTPException(status_code=404, detail="Comunicação não encontrada")
-    content = (
-        "=== REQUISIÇÃO ===\n"
-        f"{detail.request_payload or ''}\n\n"
-        "=== RESPOSTA ===\n"
-        f"{detail.response_payload or ''}\n\n"
-        "=== ERRO ===\n"
-        f"{detail.exception or ''}\n"
-    )
+    if kind == "request":
+        content = detail.request_payload or ""
+        content_format = detail.request_format
+    elif kind == "response":
+        content = detail.response_payload or detail.exception or ""
+        content_format = detail.response_format
+    else:
+        content = (
+            "=== REQUISIÇÃO ===\n"
+            f"{detail.request_payload or ''}\n\n"
+            "=== RESPOSTA ===\n"
+            f"{detail.response_payload or ''}\n\n"
+            "=== ERRO ===\n"
+            f"{detail.exception or ''}\n"
+        )
+        content_format = (
+            detail.request_format
+            if detail.request_format == detail.response_format
+            else "text"
+        )
+    if content_format not in {"xml", "json", "text"}:
+        content_format = detect_content_format(content)
+    media_type, extension = {
+        "xml": ("application/xml", "xml"),
+        "json": ("application/json", "json"),
+        "text": ("text/plain", "txt"),
+    }[content_format]
     return PlainTextResponse(
-        content,
-        media_type="application/xml",
+        content=content,
+        media_type=media_type,
         headers={
             "Content-Disposition": (
-                f'attachment; filename="x3-{communication_id}.xml"'
+                f'attachment; filename="x3-{communication_id}.{extension}"'
             )
         },
     )

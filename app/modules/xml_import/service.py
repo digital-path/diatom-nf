@@ -26,7 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 
-from app.core.enums.xml_import_status import FornecedorStatus
+from app.core.enums.xml_import_status import FornecedorStatus, XMLStatus
 
 from app.core.enums.pedido import TipoAssociacao, TipoPedido
 
@@ -63,6 +63,8 @@ from app.modules.xml_import.integrations.x3.http.urls import mount_supplier_url
 from app.modules.xml_import.model import XMLImportItems, XMLImportModel
 
 from app.modules.xml_import.repository import MatchResultRepository, XMLImportRepository
+
+from app.modules.xml_import.schemas.edit import XMLImportDataEditRequest
 
 from app.modules.xml_import.schemas.nfe_55_schema import (
 
@@ -135,6 +137,19 @@ def _as_decimal(value: Any, default: Decimal | None = None) -> Decimal | None:
         return default
 
     return Decimal(str(value))
+
+
+def _json_compatible(value):
+    """Converte datas e decimais para valores serializáveis em auditoria."""
+    if isinstance(value, dict):
+        return {key: _json_compatible(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_json_compatible(item) for item in value]
+    if isinstance(value, (datetime, date)):
+        return value.isoformat()
+    if isinstance(value, Decimal):
+        return str(value)
+    return value
 
 
 
@@ -641,6 +656,248 @@ class XMLImportService(BaseService):
             url=url_create, payload=xml_complet, x3_client=self.client
 
         )
+
+
+
+    async def update_administrative_data(
+
+        self,
+
+        *,
+
+        xml_import: XMLImportModel,
+
+        tracking_id: int,
+
+        payload: XMLImportDataEditRequest,
+
+    ):
+
+        """
+
+        Persiste correções administrativas e invalida associações afetadas.
+
+        A chave da NF-e não integra o contrato e permanece imutável.
+
+        """
+
+        items_by_id = {item.id: item for item in xml_import.items}
+
+        if set(items_by_id) != {item.id for item in payload.items}:
+
+            raise ValueError("Todos os itens da nota devem ser informados")
+
+
+
+        total_itens = sum(
+
+            (item.total_price for item in payload.items), Decimal(0)
+
+        ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+        total_nota = payload.valor_total_nfe.quantize(
+
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+
+        )
+
+        if total_itens != total_nota:
+
+            raise ValueError(
+
+                f"A soma dos itens ({total_itens}) difere do total da nota "
+
+                f"({total_nota})"
+
+            )
+
+        for item in payload.items:
+
+            calculated = (item.quantity * item.unit_price).quantize(
+
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+
+            )
+
+            if calculated != item.total_price.quantize(Decimal("0.01")):
+
+                raise ValueError(
+
+                    f"Quantidade x valor unitário difere do total do item {item.id}"
+
+                )
+
+
+
+        header_fields = (
+
+            "numero_nfe",
+
+            "serie_nfe",
+
+            "data_emissao",
+
+            "razao_social_emissor",
+
+            "cnpj_emissor",
+
+            "valor_total_nfe",
+
+        )
+
+        old_header = {field: getattr(xml_import, field) for field in header_fields}
+
+        new_header = {field: getattr(payload, field) for field in header_fields}
+
+        changed_fields = [
+
+            field for field in header_fields if old_header[field] != new_header[field]
+
+        ]
+
+
+
+        item_fields = (
+
+            "product_code",
+
+            "product_description",
+
+            "quantity",
+
+            "unit",
+
+            "unit_price",
+
+            "total_price",
+
+            "codigo_cfop",
+
+        )
+
+        old_items = {}
+
+        new_items = {}
+
+        changed_item_ids: set[int] = set()
+
+        for item_payload in payload.items:
+
+            item = items_by_id[item_payload.id]
+
+            old_items[str(item.id)] = {
+
+                field: getattr(item, field) for field in item_fields
+
+            }
+
+            new_items[str(item.id)] = {
+
+                field: getattr(item_payload, field) for field in item_fields
+
+            }
+
+            for field in item_fields:
+
+                if old_items[str(item.id)][field] != new_items[str(item.id)][field]:
+
+                    changed_fields.append(f"items.{item.id}.{field}")
+
+                    changed_item_ids.add(item.id)
+
+
+
+        if not changed_fields:
+
+            raise ValueError("Nenhum campo foi alterado")
+
+
+
+        if "cnpj_emissor" in changed_fields:
+
+            supplier = await self.fetch_suppliers(payload.cnpj_emissor)
+
+            supplier_code = supplier.get("code") if supplier else None
+
+            if not supplier_code:
+
+                raise ValueError(
+
+                    "O CNPJ informado não possui fornecedor correspondente no Sage X3"
+
+                )
+
+            xml_import.codigo_fornecedor = supplier_code
+
+            xml_import.fornecedor_status = FornecedorStatus.EXISTENTE
+
+
+
+        for field in header_fields:
+
+            setattr(xml_import, field, new_header[field])
+
+
+
+        for item_payload in payload.items:
+
+            item = items_by_id[item_payload.id]
+
+            for field in item_fields:
+
+                setattr(item, field, getattr(item_payload, field))
+
+            self.session.add(item)
+
+
+
+        header_changed = any(field in header_fields for field in changed_fields)
+
+        await self.repo.delete_match_results(
+
+            xml_import_id=xml_import.id,
+
+            item_ids=None if header_changed else changed_item_ids,
+
+        )
+
+        xml_import.status = XMLStatus.PENDENTE
+
+        self.session.add(xml_import)
+
+
+
+        audit = await self.repo.create_change_audit(
+
+            xml_import_id=xml_import.id,
+
+            tracking_id=tracking_id,
+
+            requested_by=payload.requested_by,
+
+            reason=payload.reason,
+
+            changed_fields=changed_fields,
+
+            old_values={
+
+                "header": _json_compatible(old_header),
+
+                "items": _json_compatible(old_items),
+
+            },
+
+            new_values={
+
+                "header": _json_compatible(new_header),
+
+                "items": _json_compatible(new_items),
+
+            },
+
+        )
+
+        return audit, changed_fields
 
 
 
@@ -1313,6 +1570,25 @@ self.tolerancia_valor_total <= 0
 
         )
 
+    def _score_financeiro_uso_consumo(self, nf_valor, pedido_valor) -> Decimal:
+        """
+        Calcula compatibilidade financeira transparente para uso e consumo.
+
+        Valor exato = 100%. Valores diferentes usam a diferença relativa sobre
+        o maior total monetário, sem tolerâncias ocultas.
+        """
+        nf_total = self._valor_monetario(nf_valor)
+        pedido_total = self._valor_monetario(pedido_valor)
+        if nf_total == pedido_total:
+            return Decimal(1)
+        base = max(abs(nf_total), abs(pedido_total))
+        if base == 0:
+            return Decimal(0)
+        return max(
+            Decimal(0),
+            Decimal(1) - (abs(nf_total - pedido_total) / base),
+        )
+
 
 
     def classificar_uso_consumo(self, itens) -> TipoAssociacao:
@@ -1981,6 +2257,22 @@ self.tolerancia_valor_total <= 0
             and not candidato.get("linhas_incompativeis", False)
         )
 
+    def _tem_evidencia_forte(self, candidato: dict) -> bool:
+        """Indica evidência suficiente para disputar a escolha automática."""
+        if candidato.get("modo_associacao") == TipoAssociacao.USO_CONSUMO:
+            return (
+                candidato.get("score") >= self.score_minimo
+                and candidato.get("score_valor") == Decimal(1)
+                and not candidato.get("linhas_ambiguas", False)
+            )
+        return (
+            candidato.get("score") >= self.score_minimo
+            and candidato.get("score_valor") >= Decimal("0.95")
+            and candidato.get("score_itens") >= Decimal("0.90")
+            and not candidato.get("linhas_ambiguas", False)
+            and not candidato.get("linhas_incompativeis", False)
+        )
+
     def _score_candidates(self, nf, candidatos) -> list[dict]:
 
         peso_total = (
@@ -2007,9 +2299,38 @@ self.tolerancia_valor_total <= 0
 
         for candidato in candidatos:
 
-            score_valor = self._score_valor(nf["valor"], candidato["valor"])
+            modo_associacao = (
+                TipoAssociacao.USO_CONSUMO
+                if self._pedido_usa_consumo(candidato)
+                else TipoAssociacao.CONVENCIONAL
+            )
 
-            itens = self._score_itens(nf["itens"], candidato["itens"])
+            score_valor = (
+                self._score_financeiro_uso_consumo(
+                    nf["valor"],
+                    candidato["valor"],
+                )
+                if modo_associacao == TipoAssociacao.USO_CONSUMO
+                else self._score_valor(nf["valor"], candidato["valor"])
+            )
+
+            if modo_associacao == TipoAssociacao.USO_CONSUMO:
+                itens = {
+                    "score_itens": Decimal(0),
+                    "score_preco": Decimal(0),
+                    "score_quantidade": Decimal(0),
+                    "score_total_linha": Decimal(0),
+                    "score_unidade": Decimal(0),
+                    "score_descricao": Decimal(0),
+                    "score_linhas": Decimal(1),
+                    "linhas_ambiguas": False,
+                    "linhas_incompativeis": False,
+                    "tem_descricao_generica": True,
+                    "atribuicoes": [],
+                    "compatibilidade_financeira": score_valor,
+                }
+            else:
+                itens = self._score_itens(nf["itens"], candidato["itens"])
 
             score_data = self._score_data(nf, candidato)
 
@@ -2024,18 +2345,23 @@ self.tolerancia_valor_total <= 0
             if fornecedor_compativel:
 
                 score = (
+                    score_valor
+                    if modo_associacao == TipoAssociacao.USO_CONSUMO
+                    else (
 
-                    score_valor * self.peso_valor
+                        score_valor * self.peso_valor
 
-                    + itens["score_itens"] * self.peso_itens
+                        + itens["score_itens"] * self.peso_itens
 
-                    + itens["score_linhas"] * self.peso_linhas
+                        + itens["score_linhas"] * self.peso_linhas
 
-                    + score_data * self.peso_data
+                        + score_data * self.peso_data
 
-                    + itens["score_descricao"] * self.peso_descricao
+                        + itens["score_descricao"] * self.peso_descricao
 
-                ) / peso_total
+                    )
+                    / peso_total
+                )
 
             else:
 
@@ -2150,6 +2476,13 @@ self.tolerancia_valor_total <= 0
                     "atribuicoes": itens["atribuicoes"],
 
                     "fornecedor_compativel": fornecedor_compativel,
+
+                    "modo_associacao": modo_associacao,
+
+                    "compatibilidade_financeira": itens.get(
+                        "compatibilidade_financeira",
+                        score_valor,
+                    ),
 
                 }
 
@@ -2381,21 +2714,23 @@ self.tolerancia_valor_total <= 0
 
                 "valor": melhor["score_valor"],
 
-                "itens": melhor["score_itens"],
+                "itens": melhor.get("score_itens", Decimal(0)),
 
-                "preco": melhor["score_preco"],
+                "preco": melhor.get("score_preco", Decimal(0)),
 
-                "quantidade": melhor["score_quantidade"],
+                "quantidade": melhor.get("score_quantidade", Decimal(0)),
 
-                "total_linha": melhor["score_total_linha"],
+                "total_linha": melhor.get("score_total_linha", Decimal(0)),
 
-                "unidade": melhor["score_unidade"],
+                "unidade": melhor.get("score_unidade", Decimal(0)),
 
-                "linhas": melhor["score_linhas"],
+                "linhas": melhor.get("score_linhas", Decimal(0)),
 
-                "descricao_diagnostico": melhor["score_descricao"],
+                "descricao_diagnostico": melhor.get(
+                    "score_descricao", Decimal(0)
+                ),
 
-                "data": melhor["score_data"],
+                "data": melhor.get("score_data", Decimal(0)),
 
             },
 
@@ -2410,10 +2745,12 @@ self.tolerancia_valor_total <= 0
             "margem_minima={} candidatos={}".format(
                 melhor["raw"].pedido,
                 float(melhor["score"]),
-                float(melhor["score_data"]),
+                float(melhor.get("score_data", Decimal(0))),
                 segundo["raw"].pedido if segundo else None,
                 f"{float(segundo['score']):.4f}" if segundo else "N/A",
-                f"{float(segundo['score_data']):.4f}" if segundo else "N/A",
+                f"{float(segundo.get('score_data', Decimal(0))):.4f}"
+                if segundo
+                else "N/A",
                 float(margem),
                 float(self.margem_minima),
                 len(candidatos_avaliados),
@@ -2447,15 +2784,15 @@ self.tolerancia_valor_total <= 0
 
 
         if len(candidatos_avaliados) > 1 and margem < self.margem_minima:
-            # Uma margem pequena continua exigindo seleção manual quando os
-            # pedidos têm evidências diferentes ou incompletas. Porém, se o
-            # melhor pedido e todos os concorrentes próximos correspondem
-            # exatamente aos mesmos dados objetivos da NF, eles são
-            # equivalentes para esta nota: qualquer um pode ser utilizado.
             candidatos_proximos = [
                 candidato
                 for candidato in candidatos_avaliados[1:]
                 if melhor["score"] - candidato["score"] < self.margem_minima
+            ]
+            concorrentes_fortes = [
+                candidato
+                for candidato in candidatos_proximos
+                if self._tem_evidencia_forte(candidato)
             ]
             melhor_tem_evidencia_exata = self._tem_evidencia_objetiva_exata(melhor)
             concorrentes_sao_equivalentes = bool(candidatos_proximos) and all(
@@ -2466,7 +2803,25 @@ self.tolerancia_valor_total <= 0
                 melhor_tem_evidencia_exata and concorrentes_sao_equivalentes
             )
 
-            if not margem_baixa_com_pedidos_equivalentes:
+            if (
+                melhor["modo_associacao"] == TipoAssociacao.USO_CONSUMO
+                and concorrentes_fortes
+            ):
+                return {
+                    **base_resultado,
+                    "tipo": TipoPedido.DUVIDA,
+                    "motivo": "USO_CONSUMO_FINANCEIRO_AMBIGUO",
+                    "modo_associacao": TipoAssociacao.USO_CONSUMO,
+                }
+
+            melhor_tem_evidencia_forte = self._tem_evidencia_forte(melhor)
+            if (
+                concorrentes_fortes
+                and not margem_baixa_com_pedidos_equivalentes
+            ) or (
+                not melhor_tem_evidencia_forte
+                and not margem_baixa_com_pedidos_equivalentes
+            ):
                 logger.warning(
                     f"Pedido {melhor['raw'].pedido} rejeitado: "
                     f"CANDIDATOS_MUITO_PROXIMOS "

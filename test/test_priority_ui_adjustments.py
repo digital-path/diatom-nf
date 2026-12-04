@@ -44,4 +44,6 @@ def test_validation_removes_primary_select_and_shows_partial_erp_data():
     assert "Associe todos os itens da nota antes de salvar" in javascript
     assert "Ainda não criada" in javascript
     assert "Itens ainda não disponíveis" in javascript
-    assert "statusSection.parentNode.insertBefore" in javascript
+    assert "flowSection.parentNode.insertBefore" in javascript
+    assert "Validação Concluída com Sucesso" not in javascript
+    assert "renderStatus" not in javascript

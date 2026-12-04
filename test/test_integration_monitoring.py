@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from app.core.config import settings
 from app.modules.integration_monitoring import diagnostics
+from app.modules.integration_monitoring import api as monitoring_api
 from app.modules.integration_monitoring.api import require_x3_monitor_access
 from app.modules.integration_monitoring.content import (
     analyze_communication_result,
@@ -103,6 +104,17 @@ def test_monitor_payload_access_requires_configured_token(monkeypatch):
     assert wrong.value.status_code == 403
 
 
+def test_monitor_payload_access_returns_503_when_server_token_is_missing(
+    monkeypatch,
+):
+    monkeypatch.setattr(settings, "x3_monitor_access_token", None)
+
+    with pytest.raises(HTTPException) as exc:
+        require_x3_monitor_access("qualquer")
+
+    assert exc.value.status_code == 503
+
+
 def test_monitor_metadata_dates_are_serializable():
     item = SimpleNamespace(
         id="abc",
@@ -184,6 +196,21 @@ def test_monitor_ui_has_pagination_and_xml_json_formatters():
     assert "response_format" in javascript
 
 
+def test_admin_token_component_handles_replace_remove_403_and_503():
+    from pathlib import Path
+
+    component = Path("app/static/js/admin_token.js").read_text()
+    monitor = Path("app/static/js/monitoramento_x3.js").read_text()
+
+    assert 'type="password"' in component
+    assert "status === 403" in component
+    assert "status === 503" in component
+    assert "Remover token" in component
+    assert "sessionStorage" in component
+    assert "window.prompt" not in component
+    assert "window.prompt" not in monitor
+
+
 def test_monitor_detects_xml_json_and_plain_text():
     assert detect_content_format('{"ok": true}', "application/json") == "json"
     assert detect_content_format("<root/>", "application/xml") == "xml"
@@ -244,3 +271,50 @@ async def test_monitor_pagination_preserves_total_and_page_metadata():
     assert result["total_pages"] == 3
     assert result["data"][0].operation_label == "Validando faturamento no Sage IVA"
     assert result["data"][0].stage == "Finalização da nota fiscal"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("request_payload", "response_payload", "kind", "expected_body", "media_type", "ext"),
+    [
+        ("<PARAM/>", '{"ok": true}', "request", "<PARAM/>", "application/xml", ".xml"),
+        ('{"request": true}', '{"ok": true}', "response", '{"ok": true}', "application/json", ".json"),
+        ("texto", "resposta", "response", "resposta", "text/plain", ".txt"),
+    ],
+)
+async def test_monitor_download_uses_original_format(
+    monkeypatch,
+    request_payload,
+    response_payload,
+    kind,
+    expected_body,
+    media_type,
+    ext,
+):
+    detail = SimpleNamespace(
+        request_payload=request_payload,
+        response_payload=response_payload,
+        exception=None,
+        request_format=detect_content_format(request_payload),
+        response_format=detect_content_format(response_payload),
+    )
+
+    class FakeService:
+        def __init__(self, session):
+            pass
+
+        async def get_detail(self, communication_id):
+            return detail
+
+    monkeypatch.setattr(monitoring_api, "X3IntegrationService", FakeService)
+
+    response = await monitoring_api.download_integration(
+        communication_id="abc",
+        kind=kind,
+        session=SimpleNamespace(),
+        _=None,
+    )
+
+    assert response.body.decode() == expected_body
+    assert response.media_type == media_type
+    assert ext in response.headers["content-disposition"]

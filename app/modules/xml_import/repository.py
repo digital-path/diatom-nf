@@ -1,12 +1,17 @@
 from typing import TYPE_CHECKING, Mapping
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import selectinload
 
 from app.core.enums.pedido import YitfStatus
 from app.modules.purchase_order.model import PurchaseOrderModel
 from app.modules.xml_import.exceptions.exceptions import XmlAlreadyExistsException
-from app.modules.xml_import.model import ItemMatchResult, XMLImportItems, XMLImportModel
+from app.modules.xml_import.model import (
+    ItemMatchResult,
+    XMLImportChangeModel,
+    XMLImportItems,
+    XMLImportModel,
+)
 from app.modules.xml_import.schemas.extract.base import BaseSchema
 from app.modules.xml_import.schemas.nfe_55_schema import NFeSchema
 from app.shared.models.tracking import DocumentTrackingModel
@@ -175,6 +180,60 @@ class XMLImportRepository(BaseRepository[XMLImportModel]):
 
         await self.session.flush()
         return updated_count
+
+    async def delete_match_results(
+        self,
+        *,
+        xml_import_id: int,
+        item_ids: set[int] | None = None,
+    ) -> int:
+        """Invalida associações locais afetadas por uma edição administrativa."""
+        item_subquery = select(XMLImportItems.id).where(
+            XMLImportItems.xml_import_id == xml_import_id
+        )
+        if item_ids is not None:
+            item_subquery = item_subquery.where(XMLImportItems.id.in_(item_ids))
+        result = await self.session.execute(
+            delete(ItemMatchResult).where(
+                ItemMatchResult.item_id.in_(item_subquery)
+            )
+        )
+        await self.session.flush()
+        return result.rowcount or 0
+
+    async def create_change_audit(
+        self,
+        *,
+        xml_import_id: int,
+        tracking_id: int,
+        requested_by: str,
+        reason: str | None,
+        changed_fields: list[str],
+        old_values: dict,
+        new_values: dict,
+    ) -> XMLImportChangeModel:
+        """Registra valores anteriores e novos de uma correção administrativa."""
+        model = XMLImportChangeModel(
+            xml_import_id=xml_import_id,
+            tracking_id=tracking_id,
+            requested_by=requested_by,
+            reason=reason,
+            changed_fields=changed_fields,
+            old_values=old_values,
+            new_values=new_values,
+        )
+        self.session.add(model)
+        await self.session.flush()
+        return model
+
+    async def list_change_audits(self, xml_import_id: int):
+        """Lista as correções administrativas da nota em ordem cronológica."""
+        stmt = (
+            select(XMLImportChangeModel)
+            .where(XMLImportChangeModel.xml_import_id == xml_import_id)
+            .order_by(XMLImportChangeModel.created_at.desc())
+        )
+        return list((await self.session.execute(stmt)).scalars().all())
 
 
 class MatchResultRepository(BaseRepository[ItemMatchResult]):

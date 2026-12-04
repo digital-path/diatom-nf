@@ -1,0 +1,115 @@
+.admin-token-overlay {
+  align-items: center;
+  background: rgba(11, 31, 58, .55);
+  display: flex;
+  inset: 0;
+  justify-content: center;
+  padding: 20px;
+  position: fixed;
+  z-index: 300;
+}
+
+.admin-token-dialog {
+  background: var(--app-surface, #fff);
+  border: 1px solid var(--app-border, #dfe7f1);
+  border-radius: 16px;
+  box-shadow: 0 24px 70px rgba(11, 31, 58, .28);
+  max-width: 480px;
+  padding: 24px;
+  width: 100%;
+}
+
+.admin-token-header {
+  align-items: flex-start;
+  display: flex;
+  gap: 18px;
+  justify-content: space-between;
+}
+
+.admin-token-header h2 {
+  color: var(--app-navy, #0b1f3a);
+  font-size: 1.2rem;
+  margin: 4px 0 0;
+}
+
+.admin-token-eyebrow {
+  color: var(--app-blue, #2563eb);
+  font-size: .7rem;
+  font-weight: 750;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+
+.admin-token-close {
+  background: transparent;
+  border: 0;
+  color: var(--app-muted, #667085);
+  cursor: pointer;
+  font-size: 1rem;
+  padding: 4px;
+}
+
+.admin-token-description {
+  color: var(--app-muted, #667085);
+  font-size: .86rem;
+  line-height: 1.55;
+  margin: 16px 0;
+}
+
+.admin-token-field {
+  color: var(--app-text, #172033);
+  display: grid;
+  font-size: .78rem;
+  font-weight: 650;
+  gap: 7px;
+}
+
+.admin-token-field input {
+  background: #fff;
+  border: 1px solid var(--app-border, #dfe7f1);
+  border-radius: 9px;
+  font: inherit;
+  padding: 11px 12px;
+  width: 100%;
+}
+
+.admin-token-field input:focus {
+  border-color: var(--app-blue, #2563eb);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, .12);
+  outline: 0;
+}
+
+.admin-token-feedback {
+  color: #b42318;
+  font-size: .78rem;
+  min-height: 20px;
+  padding-top: 7px;
+}
+
+.admin-token-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+  margin-top: 8px;
+}
+
+.admin-token-actions button {
+  border: 0;
+  cursor: pointer;
+  padding: 10px 14px;
+}
+
+.admin-token-actions .secondary-button {
+  background: #fff;
+  border: 1px solid var(--app-border, #dfe7f1);
+  color: var(--app-navy, #0b1f3a);
+}
+
+.admin-token-actions .primary-button {
+  background: var(--app-navy, #0b1f3a);
+  color: #fff;
+}
+
+@media (max-width: 560px) {
+  .admin-token-actions { flex-direction: column-reverse; }
+}

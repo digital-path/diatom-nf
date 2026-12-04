@@ -113,13 +113,20 @@ def map_xml(tracking) -> XMLSchema:
     was_created = getattr(purchase_order, "was_created", False)
 
     return XMLSchema(
+        xml_import_id=getattr(xml_import, "id", None),
+        numero_nfe=getattr(xml_import, "numero_nfe", None),
+        chave_nfe=getattr(xml_import, "chave_nfe", None),
         numero=tracking.tracking_code,
         serie=xml_import.serie_nfe,
         dataEmissao=_format_date(
             getattr(xml_import, "data_emissao", None) or xml_import.created_at
         ),
+        data_emissao=(
+            getattr(xml_import, "data_emissao", None) or xml_import.created_at
+        ),
         fornecedor=xml_import.razao_social_emissor,
         cnpj=xml_import.cnpj_emissor,
+        valor_total=getattr(xml_import, "valor_total_nfe", None),
         pedidoRef=was_created,
         itens=map_xml_items(xml_import),
     )

@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.enums.fiscal_status import FiscalDocumentStatus
+from app.core.enums.pedido import TipoAssociacao, YitfStatus
 from app.core.enums.xml_import_status import TipoAcao, XMLStatus
 from app.core.integrations.x3 import X3HttpClient
 from app.core.logging import logger
@@ -43,7 +44,14 @@ from app.modules.xml_import.integrations.x3.http.query import (
     get_order_summary_for_supplier,
 )
 from app.modules.xml_import.rules import map_validacao_response
+from app.modules.xml_import.repository import XMLImportRepository
 from app.modules.xml_import.schemas.nfe_55_schema import ActionRequest, NFeSchema
+from app.modules.xml_import.schemas.edit import (
+    YitfCorrectionRequest,
+    YitfCorrectionResponse,
+    XMLImportDataEditRequest,
+    XMLImportDataEditResponse,
+)
 from app.modules.xml_import.schemas.response_schema import (
     ItemAssociationResultSchema,
     ItemAssociationsUpdateSchema,
@@ -63,6 +71,7 @@ from app.modules.xml_import.service import (
 )
 from app.shared.deps.db import get_session
 from app.shared.deps.http_client import get_x3_client
+from app.shared.util import default_utc_now
 from app.workers.event_types import OutboxEventType
 
 router = APIRouter(prefix="/api/v1/xml", tags=["XML API"])
@@ -300,6 +309,9 @@ async def validacao(
 
     result = map_validacao_response(tracking)
     events = await OutBoxEventRepository(session).list_by_tracking_ids([xml_id])
+    edit_history = await XMLImportRepository(session).list_change_audits(
+        tracking.xml_import.id
+    )
     return result.model_copy(
         update={
             "timeline": build_tracking_timeline(tracking, events),
@@ -312,7 +324,234 @@ async def validacao(
             ),
             "estabelecimento": tracking.xml_import.estabelecimento,
             "yitf_items": build_yitf_items(tracking),
+            "edit_history": [
+                {
+                    "id": change.id,
+                    "requested_by": change.requested_by,
+                    "reason": change.reason,
+                    "changed_fields": change.changed_fields,
+                    "created_at": change.created_at,
+                }
+                for change in edit_history
+            ],
         }
+    )
+
+
+@router.put(
+    "/validacao/{xml_id}/data",
+    response_model=XMLImportDataEditResponse,
+)
+async def update_xml_data(
+    xml_id: int,
+    payload: XMLImportDataEditRequest,
+    session: AsyncSession = Depends(get_session),
+    x3_client: X3HttpClient = Depends(get_x3_client),
+    _admin: None = Depends(require_x3_monitor_access),
+):
+    """Aplica correções administrativas e agenda nova validação."""
+    tracking = await _get_tracking(
+        tracking_service=TrackingService(session, x3_client),
+        xml_id=xml_id,
+        for_update=True,
+    )
+    if tracking.reception or tracking.billing or tracking.status in {
+        FiscalDocumentStatus.RECEPTION_PROCESSING,
+        FiscalDocumentStatus.RECEPTION_DONE,
+        FiscalDocumentStatus.BILLING_PROCESSING,
+        FiscalDocumentStatus.BILLING_DONE,
+        FiscalDocumentStatus.PROCESS_COMPLETED,
+    }:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "A nota já avançou para recepção ou faturamento e não pode "
+                "ter os dados operacionais alterados"
+            ),
+        )
+
+    events = await OutBoxEventRepository(session).list_by_tracking_ids([xml_id])
+    if any(
+        event.status
+        in {OutboxStatus.PENDING, OutboxStatus.ENQUEUED, OutboxStatus.PROCESSING}
+        for event in events
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Aguarde o processamento ativo terminar antes de editar os dados",
+        )
+
+    xml_import = tracking.xml_import
+    old_cnpj = xml_import.cnpj_emissor
+    try:
+        audit, changed_fields = await XMLImportService(
+            session, x3_client
+        ).update_administrative_data(
+            xml_import=xml_import,
+            tracking_id=tracking.id,
+            payload=payload,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    purchase_order = tracking.purchase_order
+    if payload.cnpj_emissor != old_cnpj and purchase_order:
+        from app.modules.purchase_order.service import PurchaseOrderService
+
+        await PurchaseOrderService(session, x3_client).delete_by_tracking_id(
+            tracking.id
+        )
+        purchase_order = None
+
+    if purchase_order and (
+        purchase_order.tipo_associacao == TipoAssociacao.USO_CONSUMO
+        or purchase_order.was_created
+    ):
+        event_type = OutboxEventType.UPDATE_ORDER
+        tracking.status = FiscalDocumentStatus.ORDER_READY
+    elif purchase_order:
+        event_type = OutboxEventType.VALIDATE_SELECTED_PURCHASE_ORDER
+        tracking.status = FiscalDocumentStatus.ORDER_READY
+    else:
+        event_type = OutboxEventType.FIND_PURCHASE_ORDER
+        tracking.status = FiscalDocumentStatus.ORDER_SEARCHING
+
+    tracking.message = (
+        "Dados corrigidos por "
+        f"{payload.requested_by}. Nova validação foi agendada."
+    )
+    session.add(tracking)
+    event_payload = OutBoxPayload(
+        quotation_id=tracking.id,
+        quotation_number=tracking.tracking_code,
+        requested_by=payload.requested_by,
+        request_reason=payload.reason,
+    )
+    if purchase_order:
+        event_payload.purchase_order = purchase_order.order
+        event_payload.operacao_fiscal = purchase_order.operacao_fiscal
+    event = await OutBoxService(session, x3_client).create(
+        OutboxEventCreate(
+            aggregate_type=(
+                "xml_model"
+                if event_type
+                in {
+                    OutboxEventType.FIND_PURCHASE_ORDER,
+                    OutboxEventType.VALIDATE_SELECTED_PURCHASE_ORDER,
+                }
+                else "tracking_model"
+            ),
+            aggregate_id=(
+                xml_import.id
+                if event_type
+                in {
+                    OutboxEventType.FIND_PURCHASE_ORDER,
+                    OutboxEventType.VALIDATE_SELECTED_PURCHASE_ORDER,
+                }
+                else tracking.id
+            ),
+            tracking_id=tracking.id,
+            event_type=event_type,
+            enqued_by=f"xml_data_edit:{payload.requested_by}"[:100],
+            payload=event_payload,
+        )
+    )
+    await session.commit()
+    return XMLImportDataEditResponse(
+        success=True,
+        message="Dados da nota atualizados e nova validação agendada",
+        audit_id=audit.id,
+        changed_fields=changed_fields,
+        revalidation_event_id=event.id,
+    )
+
+
+@router.put(
+    "/validacao/{xml_id}/yitf/{item_id}",
+    response_model=YitfCorrectionResponse,
+)
+async def correct_yitf_data(
+    xml_id: int,
+    item_id: int,
+    payload: YitfCorrectionRequest,
+    session: AsyncSession = Depends(get_session),
+    x3_client: X3HttpClient = Depends(get_x3_client),
+    _admin: None = Depends(require_x3_monitor_access),
+):
+    """Corrige os dados usados pelo YITF sem executar nova chamada ao ERP."""
+    tracking = await _get_tracking(
+        tracking_service=TrackingService(session, x3_client),
+        xml_id=xml_id,
+        for_update=True,
+    )
+    item = next(
+        (item for item in tracking.xml_import.items if item.id == item_id),
+        None,
+    )
+    if item is None:
+        raise HTTPException(status_code=404, detail="Item da nota não encontrado")
+    match_result = await MatchResultService(session).get_by_item(item_id)
+    if match_result is None:
+        raise HTTPException(
+            status_code=409,
+            detail="O item ainda não possui dados de integração para corrigir",
+        )
+    if match_result.yitf_status != YitfStatus.ERROR:
+        raise HTTPException(
+            status_code=409,
+            detail="A correção de YITF está disponível apenas para itens com erro",
+        )
+
+    old_values = {
+        "itmref": match_result.item_referencia,
+        "stofcy": tracking.xml_import.estabelecimento,
+        "description": match_result.nome or item.product_description,
+    }
+    itmref = payload.itmref.strip()
+    stofcy = payload.stofcy.strip()
+    description = (payload.description or old_values["description"] or "").strip()
+    match_result.item_referencia = itmref
+    match_result.nome = description or match_result.nome
+    match_result.yitf_status = YitfStatus.PENDING
+    match_result.yitf_error = None
+    match_result.yitf_updated_at = default_utc_now()
+    tracking.xml_import.estabelecimento = stofcy
+    if tracking.status == FiscalDocumentStatus.ERROR:
+        tracking.status = (
+            FiscalDocumentStatus.ORDER_CREATED
+            if getattr(tracking.purchase_order, "was_created", False)
+            else FiscalDocumentStatus.ORDER_FOUND
+        )
+    tracking.message = (
+        f"Dados do YITF corrigidos por {payload.requested_by}. "
+        "A execução deve ser solicitada separadamente."
+    )
+    session.add(match_result)
+    session.add(tracking)
+    session.add(tracking.xml_import)
+    audit = await XMLImportRepository(session).create_change_audit(
+        xml_import_id=tracking.xml_import.id,
+        tracking_id=tracking.id,
+        requested_by=payload.requested_by,
+        reason=payload.reason,
+        changed_fields=["yitf.itmref", "yitf.stofcy", "yitf.description"],
+        old_values={"yitf": old_values},
+        new_values={
+            "yitf": {
+                "itmref": itmref,
+                "stofcy": stofcy,
+                "description": description,
+            }
+        },
+    )
+    await session.commit()
+    return YitfCorrectionResponse(
+        success=True,
+        message="Dados do YITF corrigidos. Reprocesse a etapa para enviar ao ERP.",
+        audit_id=audit.id,
+        item_id=item_id,
+        itmref=itmref,
+        stofcy=stofcy,
     )
 
 
@@ -614,13 +853,18 @@ async def list_purchase_orders(
     for order in all_orders:
         score = by_order.get(order.pedido)
         if score:
-            matched_items = len(score.get("atribuicoes") or [])
+            uso_consumo = score.get("modo_associacao") == TipoAssociacao.USO_CONSUMO
+            matched_items = (
+                len(xml_items)
+                if uso_consumo and score.get("score_valor") == Decimal(1)
+                else len(score.get("atribuicoes") or [])
+            )
             total_items = max(len(xml_items), len(score.get("itens") or []))
             compatibility_score = score["score"]
             match_status = (
                 "compatible"
                 if matcher and compatibility_score >= matcher.score_minimo
-                and not score.get("linhas_incompativeis")
+                and (uso_consumo or not score.get("linhas_incompativeis"))
                 else "divergent"
                 if matched_items
                 else "without_match"
@@ -630,6 +874,12 @@ async def list_purchase_orders(
             total_items = max(len(xml_items), 1)
             compatibility_score = None
             match_status = "not_calculated"
+            uso_consumo = False
+            modo_associacao = None
+            compatibilidade_financeira = None
+        if score:
+            modo_associacao = score.get("modo_associacao")
+            compatibilidade_financeira = score.get("compatibilidade_financeira")
         ranked.append(
             PurchaseOrderOptionSchema(
                 numero=order.pedido,
@@ -639,8 +889,12 @@ async def list_purchase_orders(
                 operacao_fiscal=order.operacao_fiscal,
                 compatibility_score=compatibility_score,
                 matched_items=matched_items,
-                divergent_items=max(0, total_items - matched_items),
+                divergent_items=(
+                    0 if uso_consumo else max(0, total_items - matched_items)
+                ),
                 match_status=match_status,
+                modo_associacao=modo_associacao,
+                compatibilidade_financeira=compatibilidade_financeira,
             )
         )
     ranked.sort(
@@ -782,6 +1036,7 @@ async def get_purchase_order_items(
             client=x3_client,
             consumption_cfops=consumption_cfops,
         )
+        tipo_associacao = matcher.classificar_uso_consumo(order_items)
         assignment = matcher.assign_items(xml_items_for_association, order_items)
         suggestions = _association_results(
             assignment["assignments"],
@@ -808,6 +1063,8 @@ async def get_purchase_order_items(
         ]
         ambiguous = assignment["ambiguous"]
         issues = assignment["issues"]
+    else:
+        tipo_associacao = None
 
     return PurchaseOrderItemsResponseSchema(
         numero_pedido=numero_pedido,
@@ -817,6 +1074,9 @@ async def get_purchase_order_items(
         saved_associations=saved_associations,
         ambiguous=ambiguous,
         issues=issues,
+        modo_associacao=(
+            tipo_associacao.value if tipo_associacao is not None else None
+        ),
     )
 
 
@@ -1132,28 +1392,36 @@ async def execute_action(
                 detail="O pedido selecionado não pertence ao fornecedor da nota",
             )
 
-        saved_associations = await MatchResultService(session).list_by_xml_import(
-            xml_import.id
-        )
-        saved_lines = {
-            _expanded_order_line(association.linha)
-            for association in saved_associations
-            if association.linha is not None
-        }
-        order_line_numbers = {
-            int(item.linha) for item in order_items or [] if item.linha is not None
-        }
-        if (
-            len(saved_associations) != len(xml_import.items)
-            or not saved_lines.issubset(order_line_numbers)
-        ):
-            raise HTTPException(
-                status_code=422,
-                detail=(
-                    "Associe e salve todos os itens do XML às linhas do pedido "
-                    "antes de confirmar a seleção"
-                ),
+        consumption_cfops = await ApplicationSettingsService(
+            session
+        ).get_consumption_cfops()
+        tipo_associacao = XMLMatcher(
+            client=x3_client,
+            consumption_cfops=consumption_cfops,
+        ).classificar_uso_consumo(order_items)
+        if tipo_associacao == TipoAssociacao.CONVENCIONAL:
+            saved_associations = await MatchResultService(session).list_by_xml_import(
+                xml_import.id
             )
+            saved_lines = {
+                _expanded_order_line(association.linha)
+                for association in saved_associations
+                if association.linha is not None
+            }
+            order_line_numbers = {
+                int(item.linha) for item in order_items or [] if item.linha is not None
+            }
+            if (
+                len(saved_associations) != len(xml_import.items)
+                or not saved_lines.issubset(order_line_numbers)
+            ):
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        "Associe e salve todos os itens do XML às linhas do pedido "
+                        "antes de confirmar a seleção"
+                    ),
+                )
 
         purchase_order_service = PurchaseOrderService(session, x3_client)
         await purchase_order_service.save_purchase_order(
@@ -1161,6 +1429,7 @@ async def execute_action(
             tracking_id=tracking_model.id,
             was_created=False,
             operacao_fiscal=order_summary.operacao_fiscal,
+            tipo_associacao=tipo_associacao,
         )
         tracking_model.automatic_order_match_blocked = True
         tracking_model.status = FiscalDocumentStatus.ORDER_READY

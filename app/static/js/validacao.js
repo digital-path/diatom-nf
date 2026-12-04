@@ -7,6 +7,10 @@ var currentValidationData = null;
 var currentAction = null;
 var currentXmlId = null;
 var pendingManualOrder = null;
+var pendingAdminFlowAction = null;
+var xmlEditPendingPayload = null;
+var xmlEditOriginal = null;
+var currentYitfCorrectionItem = null;
 var manualLinkInFlight = false;
 var orderItemsCache = {};
 var orderDetailsState = {};
@@ -269,7 +273,7 @@ function retryLoad() {
 // FUNÇÕES DE RENDERIZAÇÃO
 // ==========================================
 
-function renderXmlData(xml) {
+function renderXmlDataLegacy(xml) {
   var container = document.getElementById('xmlData');
 
   container.innerHTML =
@@ -303,6 +307,58 @@ function renderXmlData(xml) {
     '<span class="info-value">' + (xml.itens?.length || 0) + ' produto(s)</span>' +
     '</div>' +
     '</div>';
+}
+
+function renderXmlData(xml) {
+  var container = document.getElementById('xmlData');
+  var items = xml.itens || [];
+  var historyHtml = renderEditHistory((currentValidationData || {}).editHistory || []);
+
+  container.innerHTML =
+    '<div class="info-grid">' +
+    '<div class="info-item"><span class="info-label">Número NF</span>' +
+    '<span class="info-value highlight">' +
+    escapeHtml(xml.numero_nfe || xml.numero || 'N/A') + '</span></div>' +
+    '<div class="info-item"><span class="info-label">Série</span>' +
+    '<span class="info-value">' + escapeHtml(xml.serie || 'N/A') + '</span></div>' +
+    '<div class="info-item"><span class="info-label">Data Emissão</span>' +
+    '<span class="info-value">' + escapeHtml(xml.dataEmissao || 'N/A') + '</span></div>' +
+    '<div class="info-item full-width"><span class="info-label">Fornecedor</span>' +
+    '<span class="info-value">' + escapeHtml(xml.fornecedor || 'N/A') + '</span></div>' +
+    '<div class="info-item"><span class="info-label">CNPJ</span>' +
+    '<span class="info-value">' + escapeHtml(xml.cnpj || 'N/A') + '</span></div>' +
+    '<div class="info-item"><span class="info-label">Valor Total</span>' +
+    '<span class="info-value">' +
+    formatCurrency(Number(xml.valor_total || calculateTotal(items))) + '</span></div>' +
+    '<div class="info-item full-width"><span class="info-label">Chave de Acesso</span>' +
+    '<span class="info-value key-value">' + escapeHtml(xml.chave_nfe || 'N/A') + '</span></div>' +
+    '</div>' +
+    '<div class="table-container"><table class="xml-items-table"><thead><tr>' +
+    '<th>Código</th><th>Descrição</th><th>Quantidade</th><th>Unidade</th>' +
+    '<th>Valor unitário</th><th>Valor total</th><th>CFOP</th></tr></thead><tbody>' +
+    items.map(function (item) {
+      return '<tr><td>' + escapeHtml(item.codigo) + '</td>' +
+        '<td class="xml-item-description">' + escapeHtml(item.descricao) + '</td>' +
+        '<td>' + escapeHtml(item.quantidade) + '</td>' +
+        '<td>' + escapeHtml(item.unidade || '—') + '</td>' +
+        '<td>' + formatCurrency(Number(item.valorUnitario || 0)) + '</td>' +
+        '<td>' + formatCurrency(Number(item.valorTotal || 0)) + '</td>' +
+        '<td>' + escapeHtml(item.cfop || '—') + '</td></tr>';
+    }).join('') +
+    '</tbody></table></div>' + historyHtml;
+}
+
+function renderEditHistory(history) {
+  if (!history || !history.length) return '';
+  return '<div class="xml-change-history"><h3>Correções administrativas</h3>' +
+    history.map(function (change) {
+      return '<div class="xml-change-row"><strong>' +
+        escapeHtml(change.requested_by) + '</strong><span>' +
+        new Date(change.created_at).toLocaleString('pt-BR') + '</span><span>' +
+        escapeHtml((change.changed_fields || []).join(', ')) + '</span>' +
+        (change.reason ? '<span>' + escapeHtml(change.reason) + '</span>' : '') +
+        '</div>';
+    }).join('') + '</div>';
 }
 
 function renderErpData(erp, found, selectionRequired, operationInProgress) {
@@ -490,173 +546,6 @@ function renderTotals(xml, erp, found) {
   }
 }
 
-function renderStatus(validationResult) {
-  var container = document.getElementById('statusSection');
-
-  var icon, title, description, bannerClass;
-
-  switch (validationResult.type) {
-    case 'success':
-      icon = 'fa-check-circle';
-      title = 'Validação Concluída com Sucesso';
-      description = 'Todos os dados do XML conferem com o pedido do ERP. O sistema está pronto para criar a encomenda e faturar.';
-      bannerClass = 'success';
-      break;
-    case 'missing_products':
-      icon = 'fa-box-open';
-      title = 'Produtos Faltando';
-      description = 'Foram identificados ' + validationResult.count + ' produto(s) do pedido que não constam no XML entregue.';
-      bannerClass = 'error';
-      break;
-    case 'quantity_diff':
-      icon = 'fa-hashtag';
-      title = 'Quantidade Divergente';
-      description = 'A quantidade de ' + validationResult.count + ' item(ns) está diferente entre o XML e o pedido.';
-      bannerClass = 'warning';
-      break;
-    case 'value_diff':
-      icon = 'fa-dollar-sign';
-      title = 'Valores Divergentes';
-      description = 'Os valores unitários de alguns produtos estão diferentes entre o XML e o pedido.';
-      bannerClass = 'error';
-      break;
-    case 'not_found':
-      icon = 'fa-search';
-      title = 'Pedido Não Encontrado';
-      description = 'O pedido referenciado no XML não foi localizado no sistema ERP.';
-      bannerClass = 'info';
-      break;
-    case 'order_selection_required':
-      icon = 'fa-list-check';
-      title = 'Seleção Manual Necessária';
-      description = 'Há mais de uma possibilidade, ou a confiança da correspondência não é suficiente. Nenhum pedido foi vinculado automaticamente.';
-      bannerClass = 'warning';
-      break;
-    default:
-      icon = 'fa-question-circle';
-      title = 'Status Desconhecido';
-      description = 'Não foi possível determinar o status da validação.';
-      bannerClass = 'info';
-  }
-
-  container.innerHTML =
-    '<div class="status-banner ' + bannerClass + ' fade-in">' +
-    '<div class="status-icon">' +
-    '<i class="fas ' + icon + '"></i>' +
-    '</div>' +
-    '<div class="status-content">' +
-    '<div class="status-title">' + title + '</div>' +
-    '<div class="status-description">' + description + '</div>' +
-    '</div>' +
-    '</div>';
-}
-
-function renderAction(validationResult) {
-  var container = document.getElementById('actionSection');
-
-  var steps, alertHtml = '';
-
-  switch (validationResult.type) {
-    case 'success':
-      steps = [
-        { title: 'Criar Encomenda', description: 'O sistema criará a encomenda com base nos dados validados.' },
-        { title: 'Faturar XML', description: 'A nota fiscal será processada e vinculada ao pedido.' },
-        { title: 'Atualizar Status', description: 'O pedido será marcado como faturado no ERP.' }
-      ];
-      break;
-    case 'missing_products':
-      steps = [
-        { title: 'Aguardar Ação Manual', description: 'O sistema aguardará intervenção do usuário.' },
-        { title: 'Verificar Entrega', description: 'Confirme se os produtos faltantes serão entregues posteriormente.' }
-      ];
-      alertHtml =
-        '<div class="action-warning">' +
-        '<i class="fas fa-exclamation-triangle"></i>' +
-        '<p><strong>Atenção:</strong> O faturamento não pode ser concluído automaticamente. Verifique com o fornecedor sobre os produtos faltantes antes de prosseguir.</p>' +
-        '</div>';
-      break;
-    case 'quantity_diff':
-      steps = [
-        { title: 'Revisar Quantidades', description: 'Verifique se as quantidades entregues estão corretas.' },
-        { title: 'Ajustar Pedido', description: 'Atualize o pedido no ERP se necessário.' },
-        { title: 'Reprocessar', description: 'Execute nova validação após os ajustes.' }
-      ];
-      alertHtml =
-        '<div class="action-warning">' +
-        '<i class="fas fa-exclamation-triangle"></i>' +
-        '<p><strong>Atenção:</strong> As quantidades divergentes podem indicar entrega parcial ou erro no documento fiscal.</p>' +
-        '</div>';
-      break;
-    case 'value_diff':
-      steps = [
-        { title: 'Verificar Negociação', description: 'Confirme os valores acordados com o fornecedor.' },
-        { title: 'Atualizar Preços', description: 'Ajuste os valores no pedido do ERP se necessário.' },
-        { title: 'Revalidar', description: 'Execute nova validação após os ajustes.' }
-      ];
-      alertHtml =
-        '<div class="action-warning">' +
-        '<i class="fas fa-exclamation-triangle"></i>' +
-        '<p><strong>Atenção:</strong> Divergências de valor podem impactar o financeiro. Verifique antes de prosseguir com o faturamento.</p>' +
-        '</div>';
-      break;
-    case 'not_found':
-      steps = [
-        { title: 'Criar Novo Pedido', description: 'O sistema criará automaticamente um novo pedido no ERP.' },
-        { title: 'Vincular XML', description: 'A nota fiscal será associada ao novo pedido.' },
-        { title: 'Seguir Fluxo Normal', description: 'O processo continuará normalmente após a criação.' }
-      ];
-      alertHtml =
-        '<div class="action-info">' +
-        '<i class="fas fa-info-circle"></i>' +
-        '<p><strong>Informação:</strong> Um novo pedido será criado automaticamente com os dados do XML. Certifique-se de revisar os dados do novo pedido.</p>' +
-        '</div>';
-      break;
-    case 'order_selection_required':
-      steps = [
-        { title: 'Escolher Pedido', description: 'Selecione explicitamente um pedido retornado para o fornecedor.' },
-        { title: 'Validar Itens', description: 'O sistema comparará a nota com o pedido escolhido antes de prosseguir.' },
-        { title: 'Confirmar Processamento', description: 'Recepção e faturamento só avançam após a validação das regras atuais.' }
-      ];
-      alertHtml =
-        '<div class="action-info">' +
-        '<i class="fas fa-shield-alt"></i>' +
-        '<p><strong>Segurança:</strong> a lista não altera a nota. O vínculo acontece apenas depois de uma confirmação explícita.</p>' +
-        '</div>';
-      break;
-    default:
-      steps = [
-        { title: 'Aguardar', description: 'Aguarde instruções adicionais.' }
-      ];
-  }
-
-  var stepsHtml = '';
-  for (var i = 0; i < steps.length; i++) {
-    var step = steps[i];
-    stepsHtml +=
-      '<div class="action-step">' +
-      '<div class="step-number">' + (i + 1) + '</div>' +
-      '<div class="step-content">' +
-      '<div class="step-title">' + step.title + '</div>' +
-      '<div class="step-description">' + step.description + '</div>' +
-      '</div>' +
-      '</div>';
-  }
-
-  // container.innerHTML =
-  //   '<div class="action-card fade-in">' +
-  //   '<div class="action-header">' +
-  //   '<i class="fas fa-bolt"></i>' +
-  //   '<h2>Próximas Ações do Sistema</h2>' +
-  //   '</div>' +
-  //   '<div class="action-body">' +
-  //   '<div class="action-steps">' +
-  //   stepsHtml +
-  //   '</div>' +
-  //   alertHtml +
-  //   '</div>' +
-  //   '</div>';
-}
-
 /**
  * Renderiza a linha do tempo real retornada pelo backend.
  *
@@ -693,15 +582,6 @@ function renderTimeline(timeline) {
       (item.error ? '<div class="timeline-error">' + escapeHtml(item.error) + '</div>' : '') +
       '</div></div>';
   }).join('');
-}
-
-function adminMonitorToken() {
-  var token = sessionStorage.getItem('x3-monitor-token');
-  if (!token) {
-    token = window.prompt('Informe o token administrativo:') || '';
-    if (token) sessionStorage.setItem('x3-monitor-token', token);
-  }
-  return token;
 }
 
 function renderProcessingFlow(data) {
@@ -760,10 +640,26 @@ function renderProcessingFlow(data) {
             item.status === 'error' ? 'Erro' :
             item.status === 'processing' ? 'Em andamento' :
             item.status === 'pending' ? 'Pendente' : 'Não aplicável') +
-          '</span></div>';
+          '</span>' +
+          (item.status === 'error'
+            ? '<button type="button" class="yitf-correct-btn" data-yitf-item-id="' +
+              item.xml_item_id + '" data-itmref="' +
+              escapeHtml(item.itmref || '') + '" data-description="' +
+              escapeHtml(item.description || '') + '">Corrigir</button>'
+            : '') +
+          '</div>';
       }).join('') + '</div>';
   }
   stepsContainer.innerHTML = flowHtml;
+  stepsContainer.querySelectorAll('[data-yitf-item-id]').forEach(function (button) {
+    button.addEventListener('click', function () {
+      openYitfCorrection(
+        Number(button.dataset.yitfItemId),
+        button.dataset.itmref,
+        button.dataset.description
+      );
+    });
+  });
 }
 
 function renderAdminFlow(data) {
@@ -800,10 +696,20 @@ async function executeAdminFlowAction(action) {
     document.getElementById('adminRequestedBy').focus();
     return;
   }
-  var confirmed = window.confirm(
-    action.label + '\n\nA operação será executada como uma nova etapa do Outbox. Confirmar?'
-  );
-  if (!confirmed) return;
+  action.requestedBy = requestedBy;
+  pendingAdminFlowAction = action;
+  document.getElementById('modalHeader').className = 'modal-header info';
+  document.getElementById('modalTitle').textContent = action.label;
+  document.getElementById('modalMessage').textContent =
+    'A operação será executada como uma nova etapa do Outbox.';
+  document.getElementById('modalDetails').innerHTML =
+    '<strong>Responsável:</strong> ' + escapeHtml(requestedBy) +
+    '<br><strong>Etapa:</strong> ' + escapeHtml(action.eventType || 'Reprocessar etapa');
+  document.getElementById('modalOverlay').classList.add('active');
+}
+
+async function executeAdminFlowRequest(action) {
+  var requestedBy = action.requestedBy;
   var endpoint = action.action === 'reprocess'
     ? '/api/v1/xml/validacao/' + currentXmlId + '/reprocess'
     : '/api/v1/xml/validacao/' + currentXmlId + '/advance';
@@ -816,14 +722,14 @@ async function executeAdminFlowAction(action) {
         requested_by: requestedBy,
         event_type: action.eventType
       };
-  var response = await fetch(endpoint, {
+  var response = await AdminToken.fetch(endpoint, {
     method: 'POST',
     headers: {
-      'Content-Type': 'application/json',
-      'X-Monitor-Token': adminMonitorToken()
+      'Content-Type': 'application/json'
     },
     body: JSON.stringify(body)
   });
+  if (!response) return;
   var result = await response.json().catch(function () { return {}; });
   if (!response.ok) {
     showToast('error', 'Operação bloqueada',
@@ -833,6 +739,60 @@ async function executeAdminFlowAction(action) {
   showToast('success', 'Etapa agendada',
     result.message || 'A nova execução foi criada no Outbox.');
   setTimeout(function () { initValidation(currentXmlId); }, 800);
+}
+
+function openYitfCorrection(itemId, itmref, description) {
+  currentYitfCorrectionItem = itemId;
+  document.getElementById('yitfCorrectionItmref').value = itmref || '';
+  document.getElementById('yitfCorrectionStofcy').value =
+    (currentValidationData && currentValidationData.estabelecimento) || '';
+  document.getElementById('yitfCorrectionDescription').value = description || '';
+  document.getElementById('yitfCorrectionRequestedBy').value =
+    document.getElementById('adminRequestedBy').value || '';
+  document.getElementById('yitfCorrectionReason').value = '';
+  document.getElementById('yitfCorrectionFeedback').textContent = '';
+  document.getElementById('yitfCorrectionModalOverlay').classList.add('active');
+}
+
+function hideYitfCorrection() {
+  document.getElementById('yitfCorrectionModalOverlay').classList.remove('active');
+  currentYitfCorrectionItem = null;
+}
+
+async function saveYitfCorrection() {
+  var feedback = document.getElementById('yitfCorrectionFeedback');
+  var requestedBy = document.getElementById('yitfCorrectionRequestedBy').value.trim();
+  var itmref = document.getElementById('yitfCorrectionItmref').value.trim();
+  var stofcy = document.getElementById('yitfCorrectionStofcy').value.trim();
+  if (!requestedBy || !itmref || !stofcy || !currentYitfCorrectionItem) {
+    feedback.textContent = 'Responsável, ITMREF e STOFCY são obrigatórios.';
+    return;
+  }
+  var response = await AdminToken.fetch(
+    '/api/v1/xml/validacao/' + currentXmlId + '/yitf/' +
+      currentYitfCorrectionItem,
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        requested_by: requestedBy,
+        reason: document.getElementById('yitfCorrectionReason').value.trim() || null,
+        itmref: itmref,
+        stofcy: stofcy,
+        description:
+          document.getElementById('yitfCorrectionDescription').value.trim() || null
+      })
+    }
+  );
+  if (!response) return;
+  var result = await response.json().catch(function () { return {}; });
+  if (!response.ok) {
+    feedback.textContent = result.detail || 'Não foi possível corrigir os dados.';
+    return;
+  }
+  hideYitfCorrection();
+  showToast('success', 'Dados corrigidos', result.message);
+  setTimeout(function () { initValidation(currentXmlId); }, 700);
 }
 
 function formatDuration(milliseconds) {
@@ -1014,17 +974,8 @@ function loadValidationData(data) {
   var validationResult = data.validationResult || validateData(data.xml, data.erp, data.found);
   var selectionRequired = validationResult.type === 'order_selection_required';
   var operationInProgress = data.operation_in_progress === true;
-
-  // Renderizar dados do XML
-  renderXmlData(data.xml);
-
-  // Renderizar dados do ERP
-  renderErpData(data.erp, data.found, selectionRequired, operationInProgress);
-
-  // Obter o status do ERP (data.erp.status)
   var currentStatus = (data.erp && data.erp.status) ? data.erp.status : null;
 
-  // Armazenar para uso nos botões
   currentValidationData = {
     xmlId: currentXmlId,
     xml: data.xml,
@@ -1033,17 +984,23 @@ function loadValidationData(data) {
     validationResult: validationResult,
     status: currentStatus,
     canUnlinkOrder: data.can_unlink_order === true,
-    operationInProgress: operationInProgress
+    operationInProgress: operationInProgress,
+    editHistory: data.edit_history || [],
+    estabelecimento: data.estabelecimento || null
   };
 
+  // Renderizar dados do XML
+  renderXmlData(data.xml);
+
+  // Renderizar dados do ERP
+  renderErpData(data.erp, data.found, selectionRequired, operationInProgress);
+
   // Renderizar componentes
-  renderStatus(validationResult);
   renderProcessingFlow(data);
   renderAdminFlow(data);
   renderTimeline(data.timeline || []);
   renderComparison(data.xml, data.erp, data.found);
   renderTotals(data.xml, data.erp, data.found);
-  renderAction(validationResult);
   renderOrderSelection(selectionRequired);
 
 
@@ -1172,6 +1129,10 @@ function renderPurchaseOrderRows(orders) {
     var score = order.compatibility_score == null
       ? 'Não calculável'
       : (Number(order.compatibility_score) * 100).toFixed(1) + '%';
+    var usoConsumo = order.modo_associacao === 'uso_consumo';
+    var financialScore = order.compatibilidade_financeira == null
+      ? null
+      : (Number(order.compatibilidade_financeira) * 100).toFixed(1) + '%';
     var matchStatus = {
       compatible: 'Compatível',
       divergent: 'Divergente',
@@ -1190,9 +1151,14 @@ function renderPurchaseOrderRows(orders) {
         ? 'N/A'
         : escapeHtml(formatCurrency(Number(order.valor_total)))) + '</td>' +
       '<td><strong>' + escapeHtml(score) + '</strong><span class="order-item-meta">' +
-      escapeHtml(matchStatus) + '</span></td>' +
-      '<td>' + escapeHtml(order.matched_items || 0) + ' compatível(is) · ' +
-      escapeHtml(order.divergent_items || 0) + ' divergente(s)</td>' +
+      escapeHtml(matchStatus) +
+      (usoConsumo ? ' · Uso e consumo' : '') + '</span>' +
+      (financialScore ? '<span class="order-item-meta">Financeiro: ' +
+        escapeHtml(financialScore) + '</span>' : '') + '</td>' +
+      '<td>' + (usoConsumo
+        ? 'Regra financeira · sem associação individual obrigatória'
+        : escapeHtml(order.matched_items || 0) + ' compatível(is) · ' +
+          escapeHtml(order.divergent_items || 0) + ' divergente(s)') + '</td>' +
       '<td><div class="order-actions">' +
       '<button type="button" class="order-items-toggle-btn" data-order-index="' +
       index + '" aria-expanded="false" aria-controls="order-items-' + index + '">' +
@@ -1488,12 +1454,12 @@ function renderOrderItemsComparison(index, orderData, xmlItems) {
   if (!container) return;
 
   var x3Items = orderData?.items || [];
-  var associationEditor = renderManualAssociationEditor(
-    index,
-    orderData,
-    xmlItems,
-    x3Items
-  );
+  var usageConsumption = orderData?.modo_associacao === 'uso_consumo';
+  var associationEditor = usageConsumption
+    ? '<div class="order-items-empty"><strong>Pedido de uso e consumo</strong>' +
+      '<p>Não é necessário associar cada produto da nota a uma linha do pedido. ' +
+      'O processamento usará a regra financeira e atualizará a composição.</p></div>'
+    : renderManualAssociationEditor(index, orderData, xmlItems, x3Items);
   container.innerHTML =
     '<div class="order-items-panel-header">' +
     '<div><strong>Comparação dos produtos</strong>' +
@@ -1797,6 +1763,169 @@ function showManualOrderModal() {
 
 function hideManualOrderModal() {
   document.getElementById('manualOrderModalOverlay').classList.remove('active');
+}
+
+function openXmlEditModal() {
+  var xml = currentValidationData && currentValidationData.xml;
+  if (!xml) return;
+  xmlEditOriginal = xml;
+  xmlEditPendingPayload = null;
+  var header = document.getElementById('xmlEditHeaderFields');
+  var fields = [
+    ['numero_nfe', 'Número da NF', xml.numero_nfe || ''],
+    ['serie_nfe', 'Série', xml.serie || ''],
+    ['data_emissao', 'Data de emissão', (xml.data_emissao || '').slice(0, 16)],
+    ['razao_social_emissor', 'Fornecedor', xml.fornecedor || ''],
+    ['cnpj_emissor', 'CNPJ do fornecedor', xml.cnpj || ''],
+    ['valor_total_nfe', 'Valor total', xml.valor_total || '0']
+  ];
+  header.innerHTML = fields.map(function (field) {
+    return '<label>' + field[1] + '<input data-edit-header="' + field[0] +
+      '" type="' + (field[0] === 'data_emissao' ? 'datetime-local' : 'text') +
+      '" value="' + escapeHtml(field[2]) + '"></label>';
+  }).join('') +
+    '<label>Chave de acesso (imutável)<input value="' +
+    escapeHtml(xml.chave_nfe || '') + '" readonly></label>';
+
+  document.getElementById('xmlEditItemsBody').innerHTML = (xml.itens || []).map(function (item) {
+    return '<tr data-item-id="' + item.id + '">' +
+      '<td><input data-field="product_code" value="' + escapeHtml(item.codigo) + '"></td>' +
+      '<td><input class="description-input" data-field="product_description" value="' +
+      escapeHtml(item.descricao) + '"></td>' +
+      '<td><input data-field="quantity" inputmode="decimal" value="' +
+      escapeHtml(item.quantidade) + '"></td>' +
+      '<td><input data-field="unit" value="' + escapeHtml(item.unidade || '') + '"></td>' +
+      '<td><input data-field="unit_price" inputmode="decimal" value="' +
+      escapeHtml(item.valorUnitario) + '"></td>' +
+      '<td><input data-field="total_price" inputmode="decimal" value="' +
+      escapeHtml(item.valorTotal) + '"></td>' +
+      '<td><input data-field="codigo_cfop" maxlength="4" value="' +
+      escapeHtml(item.cfop || '') + '"></td></tr>';
+  }).join('');
+  document.getElementById('xmlEditRequestedBy').value =
+    document.getElementById('adminRequestedBy').value || '';
+  document.getElementById('xmlEditReason').value = '';
+  document.getElementById('xmlEditFeedback').textContent = '';
+  document.getElementById('xmlEditSave').innerHTML =
+    '<i class="fas fa-list-check"></i> Revisar alterações';
+  document.getElementById('xmlEditModalOverlay').classList.add('active');
+}
+
+function hideXmlEditModal() {
+  document.getElementById('xmlEditModalOverlay').classList.remove('active');
+  xmlEditPendingPayload = null;
+}
+
+function collectXmlEditPayload() {
+  var payload = {
+    requested_by: document.getElementById('xmlEditRequestedBy').value.trim(),
+    reason: document.getElementById('xmlEditReason').value.trim() || null,
+    items: []
+  };
+  document.querySelectorAll('[data-edit-header]').forEach(function (input) {
+    payload[input.dataset.editHeader] = input.value.trim();
+  });
+  document.querySelectorAll('#xmlEditItemsBody tr[data-item-id]').forEach(function (row) {
+    var item = { id: Number(row.dataset.itemId) };
+    row.querySelectorAll('[data-field]').forEach(function (input) {
+      item[input.dataset.field] = input.value.trim();
+    });
+    payload.items.push(item);
+  });
+  return payload;
+}
+
+function detectXmlChanges(payload) {
+  var changes = [];
+  var original = xmlEditOriginal;
+  var headerMap = {
+    numero_nfe: original.numero_nfe,
+    serie_nfe: original.serie,
+    data_emissao: (original.data_emissao || '').slice(0, 16),
+    razao_social_emissor: original.fornecedor,
+    cnpj_emissor: original.cnpj,
+    valor_total_nfe: String(original.valor_total || '')
+  };
+  Object.keys(headerMap).forEach(function (field) {
+    if (String(headerMap[field] || '') !== String(payload[field] || '')) {
+      changes.push(field);
+    }
+  });
+  var originalItems = {};
+  (original.itens || []).forEach(function (item) { originalItems[item.id] = item; });
+  payload.items.forEach(function (item) {
+    var old = originalItems[item.id] || {};
+    ['product_code', 'product_description', 'quantity', 'unit',
+      'unit_price', 'total_price', 'codigo_cfop'].forEach(function (field) {
+      var oldValue = field === 'product_code' ? old.codigo :
+        field === 'product_description' ? old.descricao :
+        field === 'quantity' ? old.quantidade :
+        field === 'unit' ? old.unidade :
+        field === 'unit_price' ? old.valorUnitario :
+        field === 'total_price' ? old.valorTotal : old.cfop;
+      if (String(oldValue || '') !== String(item[field] || '')) {
+        changes.push('items.' + item.id + '.' + field);
+      }
+    });
+  });
+  return changes;
+}
+
+async function submitXmlEdit() {
+  var feedback = document.getElementById('xmlEditFeedback');
+  var payload = xmlEditPendingPayload || collectXmlEditPayload();
+  if (!payload.requested_by || payload.requested_by.length < 3) {
+    feedback.textContent = 'Informe o responsável pela alteração.';
+    return;
+  }
+  var changes = detectXmlChanges(payload);
+  if (!changes.length) {
+    feedback.textContent = 'Nenhum campo foi alterado.';
+    return;
+  }
+  if (!xmlEditPendingPayload) {
+    var total = payload.items.reduce(function (sum, item) {
+      return sum + Number(item.total_price || 0);
+    }, 0);
+    if (Math.abs(total - Number(payload.valor_total_nfe)) > 0.01) {
+      feedback.textContent = 'A soma dos itens não confere com o valor total da nota.';
+      return;
+    }
+    payload.data_emissao = new Date(payload.data_emissao).toISOString();
+    payload.items = payload.items.map(function (item) {
+      item.quantity = Number(item.quantity);
+      item.unit_price = Number(item.unit_price);
+      item.total_price = Number(item.total_price);
+      return item;
+    });
+    xmlEditPendingPayload = payload;
+    feedback.innerHTML = 'Alterações identificadas: <strong>' +
+      escapeHtml(changes.join(', ')) + '</strong>. Clique novamente para confirmar.';
+    document.getElementById('xmlEditSave').innerHTML =
+      '<i class="fas fa-check"></i> Confirmar alterações';
+    return;
+  }
+
+  feedback.textContent = 'Salvando alterações...';
+  var response = await AdminToken.fetch(
+    '/api/v1/xml/validacao/' + currentXmlId + '/data',
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    }
+  );
+  if (!response) return;
+  var result = await response.json().catch(function () { return {}; });
+  if (!response.ok) {
+    feedback.textContent = result.detail || 'Não foi possível salvar as alterações.';
+    xmlEditPendingPayload = null;
+    return;
+  }
+  hideXmlEditModal();
+  showToast('success', 'Dados salvos',
+    result.message || 'Nova validação agendada.');
+  setTimeout(function () { initValidation(currentXmlId); }, 700);
 }
 
 function getModalConfig(action) {
@@ -2186,13 +2315,10 @@ function buildPayload(action, extraData) {
 // ==========================================
 
 document.addEventListener('DOMContentLoaded', function () {
-  var statusSection = document.getElementById('statusSection');
   var userActionsSection = document.getElementById('userActionsSection');
-  if (statusSection && userActionsSection && statusSection.parentNode) {
-    statusSection.parentNode.insertBefore(
-      userActionsSection,
-      statusSection.nextSibling
-    );
+  var flowSection = document.getElementById('flowSection');
+  if (flowSection && userActionsSection && flowSection.parentNode) {
+    flowSection.parentNode.insertBefore(userActionsSection, flowSection);
   }
   // Extrair xml_id da URL automaticamente
   var xmlId = getXmlIdFromUrl();
@@ -2207,9 +2333,16 @@ document.addEventListener('DOMContentLoaded', function () {
   document.getElementById('modalCancel').addEventListener('click', function () {
     hideModal();
     pendingManualOrder = null;
+    pendingAdminFlowAction = null;
   });
   document.getElementById('modalConfirm').addEventListener('click', function () {
     hideModal();
+    if (pendingAdminFlowAction) {
+      var adminAction = pendingAdminFlowAction;
+      pendingAdminFlowAction = null;
+      executeAdminFlowRequest(adminAction);
+      return;
+    }
     if (currentAction === 'search_manual' && pendingManualOrder) {
       executeManualOrderAction(pendingManualOrder.numero);
       return;
@@ -2254,6 +2387,7 @@ document.addEventListener('DOMContentLoaded', function () {
     if (e.target === this) {
       hideModal();
       pendingManualOrder = null;
+      pendingAdminFlowAction = null;
     }
   });
 
@@ -2264,6 +2398,30 @@ document.addEventListener('DOMContentLoaded', function () {
   document.getElementById('manualOrderModalOverlay').addEventListener('click', function (e) {
     if (e.target === this) hideManualOrderModal();
   });
+
+  document.getElementById('manageAdminToken').addEventListener('click', function () {
+    AdminToken.manage();
+  });
+  document.getElementById('editXmlData').addEventListener('click', openXmlEditModal);
+  document.getElementById('xmlEditCancel').addEventListener('click', hideXmlEditModal);
+  document.getElementById('xmlEditSave').addEventListener('click', submitXmlEdit);
+  document.getElementById('xmlEditModalOverlay').addEventListener('click', function (e) {
+    if (e.target === this) hideXmlEditModal();
+  });
+  document.getElementById('yitfCorrectionCancel').addEventListener(
+    'click',
+    hideYitfCorrection
+  );
+  document.getElementById('yitfCorrectionSave').addEventListener(
+    'click',
+    saveYitfCorrection
+  );
+  document.getElementById('yitfCorrectionModalOverlay').addEventListener(
+    'click',
+    function (e) {
+      if (e.target === this) hideYitfCorrection();
+    }
+  );
 
   document.getElementById('orderSelectionPrev').addEventListener('click', showPreviousOrderPage);
   document.getElementById('orderSelectionNext').addEventListener('click', showNextOrderPage);

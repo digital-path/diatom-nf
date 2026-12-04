@@ -10,6 +10,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="{{ url_for('static', path='css/validacao.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', path='css/app.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', path='css/admin_token.css') }}">
 </head>
 <body>
   {% include "partials/app_nav.html" %}
@@ -57,11 +58,6 @@
       </div>
     </section>
 
-    <!-- Status da Validação -->
-    <section class="status-section content-section" id="statusSection">
-      <!-- Preenchido via JavaScript -->
-    </section>
-
     <section class="flow-section content-section" id="flowSection">
       <div class="card">
         <div class="card-header">
@@ -90,6 +86,9 @@
             <label>Responsável
               <input id="adminRequestedBy" maxlength="100" placeholder="Nome ou matrícula">
             </label>
+            <button type="button" class="secondary-button" id="manageAdminToken">
+              <i class="fas fa-key"></i> Gerenciar token
+            </button>
           </div>
           <div class="admin-flow-actions" id="adminFlowActions"></div>
         </div>
@@ -112,6 +111,9 @@
         <div class="card-header">
           <i class="fas fa-file-code"></i>
           <h2>Dados do XML</h2>
+          <button type="button" class="secondary-button xml-edit-button" id="editXmlData">
+            <i class="fas fa-pen"></i> Editar dados
+          </button>
         </div>
         <div class="card-body" id="xmlData">
           <!-- Preenchido via JavaScript -->
@@ -248,11 +250,6 @@
       </div>
     </section>
 
-    <!-- Ação do Sistema -->
-    <section class="action-section content-section" id="actionSection">
-      <!-- Preenchido via JavaScript -->
-    </section>
-
     <!-- Botões de Ação do Usuário -->
     <section class="user-actions-section content-section" id="userActionsSection">
       <div class="user-actions-card">
@@ -337,10 +334,86 @@
       </div>
     </div>
 
+    <div class="modal-overlay" id="xmlEditModalOverlay">
+      <div class="modal xml-edit-modal" id="xmlEditModal">
+        <div class="modal-header info">
+          <i class="fas fa-file-pen"></i>
+          <h3>Editar dados operacionais da NF-e</h3>
+        </div>
+        <div class="modal-body">
+          <p class="xml-edit-warning">
+            A chave da NF-e permanece imutável. As alterações invalidam
+            associações afetadas e agendam nova validação.
+          </p>
+          <div class="xml-edit-header-fields" id="xmlEditHeaderFields"></div>
+          <div class="table-container">
+            <table class="xml-edit-items-table">
+              <thead>
+                <tr>
+                  <th>Código</th><th>Descrição</th><th>Qtd.</th>
+                  <th>Unidade</th><th>Vlr. unit.</th><th>Total</th><th>CFOP</th>
+                </tr>
+              </thead>
+              <tbody id="xmlEditItemsBody"></tbody>
+            </table>
+          </div>
+          <div class="xml-edit-identity">
+            <label>Responsável
+              <input id="xmlEditRequestedBy" maxlength="100">
+            </label>
+            <label>Motivo
+              <input id="xmlEditReason" maxlength="500" placeholder="Opcional">
+            </label>
+          </div>
+          <div class="xml-edit-feedback" id="xmlEditFeedback" role="alert"></div>
+        </div>
+        <div class="modal-footer">
+          <button class="modal-btn cancel" id="xmlEditCancel">
+            <i class="fas fa-times"></i> Cancelar
+          </button>
+          <button class="modal-btn confirm" id="xmlEditSave">
+            <i class="fas fa-floppy-disk"></i> Salvar alterações
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div class="modal-overlay" id="yitfCorrectionModalOverlay">
+      <div class="modal xml-edit-modal" id="yitfCorrectionModal">
+        <div class="modal-header warning">
+          <i class="fas fa-screwdriver-wrench"></i>
+          <h3>Corrigir dados do YITF</h3>
+        </div>
+        <div class="modal-body">
+          <p class="xml-edit-warning">
+            A correção não executa o ERP. Após salvar, use Reprocessar etapa
+            para enviar os novos dados ao Sage X3.
+          </p>
+          <div class="xml-edit-header-fields">
+            <label>ITMREF<input id="yitfCorrectionItmref" maxlength="255"></label>
+            <label>STOFCY<input id="yitfCorrectionStofcy" maxlength="50"></label>
+            <label>Descrição<input id="yitfCorrectionDescription" maxlength="255"></label>
+            <label>Responsável<input id="yitfCorrectionRequestedBy" maxlength="100"></label>
+            <label>Motivo<input id="yitfCorrectionReason" maxlength="500" placeholder="Opcional"></label>
+          </div>
+          <div class="xml-edit-feedback" id="yitfCorrectionFeedback" role="alert"></div>
+        </div>
+        <div class="modal-footer">
+          <button class="modal-btn cancel" id="yitfCorrectionCancel">
+            <i class="fas fa-times"></i> Cancelar
+          </button>
+          <button class="modal-btn confirm warning" id="yitfCorrectionSave">
+            <i class="fas fa-floppy-disk"></i> Salvar correção
+          </button>
+        </div>
+      </div>
+    </div>
+
     <!-- Toast de Notificação -->
     <div class="toast-container" id="toastContainer"></div>
   </div>
 
+  <script src="{{ url_for('static', path='js/admin_token.js') }}"></script>
   <script src="{{ url_for('static', path='js/validacao.js') }}"></script>
 </body>
 </html>

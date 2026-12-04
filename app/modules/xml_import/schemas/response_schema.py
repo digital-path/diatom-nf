@@ -22,6 +22,8 @@ class PurchaseOrderOptionSchema(BaseModel):
     divergent_items: int = 0
     match_status: str = "not_calculated"
     is_best_match: bool = False
+    modo_associacao: str | None = None
+    compatibilidade_financeira: Decimal | None = None
 
 
 class PurchaseOrdersPageSchema(BaseModel):
@@ -74,6 +76,7 @@ class PurchaseOrderItemsResponseSchema(BaseModel):
     )
     ambiguous: bool = False
     issues: list[dict] = Field(default_factory=list)
+    modo_associacao: str | None = None
 
 
 class ReprocessFlowRequest(BaseModel):

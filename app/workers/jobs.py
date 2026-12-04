@@ -258,6 +258,50 @@ async def _validate_purchase_order(
         else await matcher.match_itens({"pedido": order})
     )
     ordered_results = sorted(results or [], key=lambda row: row.linha or 0)
+    classify_association = getattr(matcher, "classificar_uso_consumo", None)
+    tipo_associacao = (
+        classify_association(ordered_results)
+        if callable(classify_association)
+        else TipoAssociacao.CONVENCIONAL
+    )
+
+    if tipo_associacao == TipoAssociacao.USO_CONSUMO:
+        tracking_model.status = FiscalDocumentStatus.ORDER_FOUND
+        xml_import_model.status = XMLStatus.PENDENTE
+        await purchase_order_service.save_purchase_order(
+            purchase_order_data=order,
+            tracking_id=tracking_model.id,
+            was_created=False,
+            operacao_fiscal=operacao_fiscal,
+            tipo_associacao=TipoAssociacao.USO_CONSUMO,
+        )
+        tracking_model.message = (
+            "Pedido de uso e consumo identificado. A composição será "
+            "atualizada com os itens reais da nota antes do YITF."
+        )
+        session.add(tracking_model)
+        session.add(xml_import_model)
+        await event.outbox_service.create(
+            OutboxEventCreate(
+                aggregate_type="tracking_model",
+                aggregate_id=tracking_model.id,
+                enqued_by="validate_purchase_order_uso_consumo",
+                tracking_id=tracking_model.id,
+                event_type=OutboxEventType.UPDATE_ORDER,
+                payload=OutBoxPayload(
+                    quotation_id=tracking_model.id,
+                    quotation_number=tracking_model.tracking_code,
+                    purchase_order=order,
+                    operacao_fiscal=operacao_fiscal,
+                ),
+            )
+        )
+        logger.info(
+            f"Pedido {order} de uso e consumo encaminhado para update_order "
+            "sem exigir associação individual XML x X3"
+        )
+        return
+
     if manual_assignments is not None:
         item_assignments = manual_assignments
         assignment_issues = []
@@ -287,12 +331,6 @@ async def _validate_purchase_order(
 
     tracking_model.status = FiscalDocumentStatus.ORDER_FOUND
     xml_import_model.status = XMLStatus.VALIDADO
-    classify_association = getattr(matcher, "classificar_uso_consumo", None)
-    tipo_associacao = (
-        classify_association(ordered_results)
-        if callable(classify_association)
-        else TipoAssociacao.CONVENCIONAL
-    )
     await purchase_order_service.save_purchase_order(
         purchase_order_data=order,
         tracking_id=tracking_model.id,

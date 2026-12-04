@@ -147,14 +147,49 @@ def test_parse_yitf_success_and_existing_registration():
     existing = parse_yitf_response(
         make_soap_response(
             status="0",
-            messages=("Artigo já cadastrado neste estabelecimento",),
-        )
+            messages=(
+                "Ficheiro :| ITMFACILIT [ITF]|Chave : 10001 DM001|"
+                "Ficha já existente|Transação interrompida",
+            ),
+        ),
+        itmref="10001",
+        stofcy="DM001",
     )
 
     assert success["success"] is True
     assert success["already_registered"] is False
     assert existing["success"] is True
     assert existing["already_registered"] is True
+
+
+def test_existing_ficha_with_wrong_article_or_site_is_rejected():
+    response = make_soap_response(
+        status="0",
+        messages=(
+            "Ficheiro :| ITMFACILIT [ITF]|Chave : 10001 DM002|"
+            "Ficha já existente|Transação interrompida",
+        ),
+    )
+
+    wrong_site = parse_yitf_response(
+        response,
+        itmref="10001",
+        stofcy="DM001",
+    )
+    wrong_article = parse_yitf_response(
+        response,
+        itmref="20002",
+        stofcy="DM002",
+    )
+    generic_duplicate = parse_yitf_response(
+        make_soap_response(status="0", messages=("Ficha já existente",)),
+        itmref="10001",
+        stofcy="DM001",
+    )
+
+    assert wrong_site["already_registered"] is False
+    assert wrong_article["already_registered"] is False
+    assert generic_duplicate["already_registered"] is False
 
 
 def test_parse_yitf_does_not_turn_generic_error_into_success():
@@ -374,6 +409,37 @@ async def test_worker_retry_does_not_duplicate_yitm(monkeypatch):
     assert first_result.item_referencia == "ARTRETRY"
     assert second_result.item_referencia == "ARTRETRY"
     assert yitf_calls == 2
+
+
+@pytest.mark.anyio
+async def test_product_lookup_failure_never_falls_back_to_yitm(monkeypatch):
+    created = []
+
+    class FakePurchaseOrderService:
+        async def fetch_products(self, ncm):
+            raise httpx.ConnectTimeout("X3 indisponível")
+
+    class FakeMatchResultService:
+        async def get_by_item(self, item_id):
+            return None
+
+        async def save_match_result(self, **kwargs):
+            raise AssertionError("Item não deveria ser salvo")
+
+    async def fake_create_product(*args, **kwargs):
+        created.append(True)
+
+    monkeypatch.setattr(helper, "create_product", fake_create_product)
+
+    result = await helper.process_item(
+        make_item(),
+        FakePurchaseOrderService(),
+        FakeMatchResultService(),
+        extra=MatchExtra(codigo_fiscal="5102"),
+    )
+
+    assert result is None
+    assert created == []
 
 
 def test_order_classification_uses_order_cfop_not_invoice_item_cfop():

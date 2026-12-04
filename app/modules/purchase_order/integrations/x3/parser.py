@@ -1,4 +1,5 @@
 import re
+import unicodedata
 from xml.etree import ElementTree as ET
 
 from app.shared.types import SearchResultDict
@@ -61,7 +62,12 @@ def get_itmref_from_soap(xml: str, product_name: str) -> SearchResultDict | None
         return None
 
 
-def parse_yitf_response(xml: str) -> dict:
+def parse_yitf_response(
+    xml: str,
+    *,
+    itmref: str | None = None,
+    stofcy: str | None = None,
+) -> dict:
     """
     Interpreta a resposta SOAP do ``YITF``.
 
@@ -95,7 +101,11 @@ def parse_yitf_response(xml: str) -> dict:
         for message in root.findall(".//{*}message")
         if (message.text or "").strip()
     ]
-    already_registered = _is_already_registered_message(messages)
+    already_registered = _is_already_registered_message(
+        messages,
+        itmref=itmref,
+        stofcy=stofcy,
+    )
 
     return {
         "success": status == "1" or already_registered,
@@ -105,7 +115,18 @@ def parse_yitf_response(xml: str) -> dict:
     }
 
 
-def _is_already_registered_message(messages: list[str]) -> bool:
+def _normalize_message(message: str) -> str:
+    normalized = unicodedata.normalize("NFKD", message)
+    normalized = normalized.encode("ascii", "ignore").decode("ascii")
+    return re.sub(r"\s+", " ", normalized).strip().lower()
+
+
+def _is_already_registered_message(
+    messages: list[str],
+    *,
+    itmref: str | None,
+    stofcy: str | None,
+) -> bool:
     """
     Reconhece mensagens inequívocas de artigo já cadastrado no estabelecimento.
 
@@ -116,34 +137,23 @@ def _is_already_registered_message(messages: list[str]) -> bool:
         bool: ``True`` somente quando a mesma mensagem contém a indicação de
         existência e de estabelecimento/local.
     """
-    existence_markers = (
-        "ja cadastrad",
-        "já cadastrad",
-        "ja esta cadastrad",
-        "já está cadastrad",
-        "ja associad",
-        "já associad",
-        "ja existe",
-        "já existe",
-        "already exists",
-        "already registered",
-    )
-    location_markers = (
-        "estabelecimento",
-        "deposito",
-        "depósito",
-        "armazem",
-        "armazém",
-        "site",
-        "local",
-        "loja",
-    )
+    item_code = str(itmref or "").strip().upper()
+    site_code = str(stofcy or "").strip().upper()
+    if not item_code or not site_code:
+        return False
+    expected_key = f"{item_code} {site_code}"
 
     for message in messages:
-        normalized = message.lower()
-        if any(marker in normalized for marker in existence_markers) and any(
-            marker in normalized for marker in location_markers
-        ):
+        normalized = _normalize_message(message)
+        if "ficha ja existente" not in normalized:
+            continue
+        if "itmfacilit" not in normalized or "[itf]" not in normalized:
+            continue
+        key_match = re.search(r"chave\s*:\s*([^|]+)", normalized)
+        if not key_match:
+            continue
+        returned_key = key_match.group(1).strip().upper()
+        if returned_key == expected_key:
             return True
     return False
 

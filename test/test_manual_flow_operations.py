@@ -75,6 +75,8 @@ def test_manual_flow_routes_require_admin_dependency():
     protected_paths = {
         "/api/v1/xml/validacao/{xml_id}/reprocess",
         "/api/v1/xml/validacao/{xml_id}/advance",
+        "/api/v1/xml/validacao/{xml_id}/data",
+        "/api/v1/xml/validacao/{xml_id}/yitf/{item_id}",
     }
     routes = {
         route.path: route

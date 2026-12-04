@@ -43,7 +43,7 @@ def make_order_item(line, unit_price, *, code="80001", quantity="6", unit=None):
 
 
 def assign(items, order_items):
-    matcher = XMLMatcher(client=None, consumption_cfops=["1556"])
+    matcher = XMLMatcher(client=None, consumption_cfops=[])
     ordered_results = sorted(order_items, key=lambda item: item.linha or 0)
     assignments, issues = match_xml_items_to_order(
         ordered_results,
@@ -209,7 +209,7 @@ async def test_manual_validation_persists_expected_item_mapping(monkeypatch):
         def add(self, model):
             pass
 
-    matcher = XMLMatcher(client=None, consumption_cfops=["1556"])
+    matcher = XMLMatcher(client=None, consumption_cfops=[])
 
     async def order_results(payload):
         return order_items
@@ -254,6 +254,7 @@ async def test_manual_validation_persists_expected_item_mapping(monkeypatch):
     assert xml_model.status == XMLStatus.VALIDADO
     assert len(created_events) == 1
     assert all(
-        data.yitf_status.value == "pending" for data in saved_matches.values()
+        data.yitf_status.value == "not_required"
+        for data in saved_matches.values()
     )
-    assert created_events[0].event_type == "ensure_product_establishment"
+    assert created_events[0].event_type == "receipt_created"

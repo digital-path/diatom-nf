@@ -1,4 +1,5 @@
 from datetime import datetime
+from decimal import Decimal
 from typing import Annotated, List, Optional
 
 from pydantic import AfterValidator, BaseModel, Field
@@ -14,10 +15,10 @@ class XMLItemSchema(BaseModel):
     id: Optional[int] = None
     codigo: str
     descricao: Optional[str]
-    quantidade: Optional[float]
+    quantidade: Optional[Decimal]
     unidade: Optional[str] = None
-    valorUnitario: Optional[float]
-    valorTotal: Optional[float] = None
+    valorUnitario: Optional[Decimal]
+    valorTotal: Optional[Decimal] = None
     cfop: Optional[str] = None
 
 
@@ -36,11 +37,16 @@ class ERPItemSchema(BaseModel):
 
 
 class XMLSchema(BaseModel):
+    xml_import_id: int | None = None
+    numero_nfe: str | None = None
+    chave_nfe: str | None = None
     numero: str
     serie: Optional[str]
     dataEmissao: str
+    data_emissao: datetime | None = None
     fornecedor: Optional[str]
     cnpj: Optional[str]
+    valor_total: Decimal | None = None
     pedidoRef: Annotated[Optional[bool | str], AfterValidator(format_ref)]
     itens: List[XMLItemSchema]
 
@@ -96,6 +102,14 @@ class ManualFlowActionSchema(BaseModel):
     blocked_reason: str | None = None
 
 
+class XMLChangeAuditSchema(BaseModel):
+    id: int
+    requested_by: str
+    reason: str | None = None
+    changed_fields: list[str]
+    created_at: datetime
+
+
 class ValidacaoResponseSchema(BaseModel):
     xml: XMLSchema
     erp: ERPSchema
@@ -109,3 +123,4 @@ class ValidacaoResponseSchema(BaseModel):
     tipo_associacao: str | None = None
     estabelecimento: str | None = None
     yitf_items: list[YitfItemSchema] = Field(default_factory=list)
+    edit_history: list[XMLChangeAuditSchema] = Field(default_factory=list)

@@ -157,7 +157,11 @@ class PurchaseOrderService(BaseService):
             stofcy=site_code,
             x3_client=self.client,
         )
-        result = parse_yitf_response(response.text)
+        result = parse_yitf_response(
+            response.text,
+            itmref=item_code,
+            stofcy=site_code,
+        )
         if not result["success"]:
             logger.error(
                 "YITF não confirmado | produto={!r} itmref={} stofcy={} "

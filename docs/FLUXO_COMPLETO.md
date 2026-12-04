@@ -62,6 +62,7 @@ As principais tabelas são:
 | `document_tracking` | `DocumentTrackingModel` | Processo fiscal, status, código de rastreamento e pagamento no cartão |
 | `xml_import` | `XMLImportModel` | Cabeçalho da NF-e, fornecedor, estabelecimento e vínculo com o tracking |
 | `xml_import_items` | `XMLImportItems` | Itens extraídos da NF-e |
+| `xml_import_change` | `XMLImportChangeModel` | Auditoria das correções administrativas e do YITF |
 | `item_match_result` | `ItemMatchResult` | Vínculo do item XML com a linha/artigo do X3 e estado do YITF |
 | `purchase_order` | `PurchaseOrderModel` | Pedido vinculado à nota e classificação `tipo_associacao` |
 | `reception` | `ReceptionModel` | Código da recepção `PTHNUM` |
@@ -248,6 +249,43 @@ A associação automática não exige que o CFOP da NF-e seja igual ao CFOP do
 pedido. Isso é intencional: a NF-e pode ter CFOPs diferentes entre linhas e
 diferentes do pedido.
 
+### 5.1.1 Evidência forte e margem entre candidatos
+
+`XMLMatcher._score_candidates()` sempre ordena todos os candidatos antes da
+decisão. A margem mínima não rejeita automaticamente um candidato apenas por
+existir outro próximo:
+
+- o melhor candidato precisa ter evidência forte;
+- um concorrente próximo só cria ambiguidade real quando também possui
+  evidência forte;
+- candidatos objetivamente equivalentes continuam podendo ser escolhidos
+  automaticamente;
+- dois candidatos fortes com evidências diferentes exigem seleção manual.
+
+Essa regra permite aproveitar uma correspondência de 96,9% quando o segundo
+candidato não possui evidência equivalente, sem remover a proteção contra
+ambiguidade real.
+
+### 5.1.2 Regra financeira de uso e consumo
+
+A classificação é feita para cada candidato usando os CFOPs das linhas reais do
+pedido no X3. Para `USO_CONSUMO`, a pontuação não compara produtos
+individualmente.
+
+Regras:
+
+1. mesmo fornecedor;
+2. pelo menos uma linha com CFOP configurado como uso e consumo;
+3. comparação do total da nota com o total do pedido;
+4. `Decimal` normalizado em duas casas;
+5. totais iguais resultam em 100% de compatibilidade financeira;
+6. totais diferentes usam
+   `1 - |diferença| / maior(total_nota, total_pedido)`;
+7. descrição, código, quantidade e quantidade de linhas não são exigidos.
+
+Dois pedidos de uso e consumo com o mesmo total e sem critério seguro de
+desempate retornam `USO_CONSUMO_FINANCEIRO_AMBIGUO` e exigem seleção manual.
+
 ### 5.2 Pedido único encontrado
 
 Quando o resultado é `UNICO`, o job chama
@@ -256,8 +294,12 @@ Quando o resultado é `UNICO`, o job chama
 ```text
 _validate_purchase_order()
 ├── XMLMatcher.match_itens()
-├── match_xml_items_to_order()
 ├── XMLMatcher.classificar_uso_consumo()
+├── se USO_CONSUMO:
+│   ├── salva tipo_associacao
+│   └── enfileira update_order
+│       └── retorna sem exigir associação individual
+├── match_xml_items_to_order()
 ├── PurchaseOrderService.save_purchase_order()
 ├── DivergenceEngine.evaluate_valor()
 ├── DivergenceEngine.evaluate_quantidade()
@@ -270,6 +312,10 @@ _validate_purchase_order()
 O vínculo global é uma atribuição exclusiva item XML × linha do X3. Se houver
 ambiguidade, o tracking vai para `ORDER_SELECTION_PENDING` e nenhuma recepção é
 enfileirada.
+
+Essa associação individual só é obrigatória no fluxo convencional. Em uso e
+consumo, o pedido é encaminhado para `update_order`, que substitui a linha
+genérica pelos produtos reais e depois aciona YITF e recepção.
 
 A classificação é calculada a partir de `ordered_results`, que são as linhas
 reais do pedido no X3, e salva em `purchase_order.tipo_associacao`. O mesmo
@@ -309,11 +355,13 @@ confirma que a linha pertence ao pedido e persiste com
 `execute_action(..., SEARCH_MANUAL)`:
 
 1. confirma fornecedor e itens do pedido;
-2. exige que todos os itens do XML tenham sido associados e salvos;
-3. cria/atualiza `PurchaseOrderModel` com `was_created=False`;
-4. marca `automatic_order_match_blocked=True`;
-5. coloca o tracking em `ORDER_READY`;
-6. cria o evento `validate_selected_purchase_order`.
+2. classifica o pedido pelos CFOPs do X3;
+3. no convencional, exige todos os itens associados e salvos;
+4. no uso e consumo, não exige associação individual;
+5. cria/atualiza `PurchaseOrderModel` com `was_created=False`;
+6. marca `automatic_order_match_blocked=True`;
+7. coloca o tracking em `ORDER_READY`;
+8. cria o evento `validate_selected_purchase_order`.
 
 O evento é processado por `validate_selected_purchase_order()`, que recupera as
 associações salvas, consulta as linhas do X3 e chama o mesmo
@@ -419,8 +467,9 @@ process_item()
 ```
 
 A consulta de artigo usa `ITMMASTER` com
-`where=XQNCMCOD eq '<NCM>'`. Em caso de erro na consulta, `fetch_products()`
-registra o erro e retorna `None`, permitindo a tentativa de criação.
+`where=XQNCMCOD eq '<NCM>'`. Somente uma consulta concluída com lista vazia
+retorna `None` e permite o YITM. Falhas HTTP, funcionais ou de interpretação
+são propagadas para retry e nunca são tratadas como artigo inexistente.
 
 `process_item()` registra falha e retorna `None`; o job que chamou o helper
 detecta que a quantidade de resultados não corresponde à quantidade de itens e
@@ -497,7 +546,10 @@ O mapper rejeita `ITMREF` ou `STOFCY` vazio. O cliente reutiliza
 `parse_yitf_response()`:
 
 - aceita `status == "1"` como sucesso;
-- aceita mensagem inequívoca de artigo já cadastrado no estabelecimento/local;
+- reconhece `Ficha já existente` nas mensagens de `ITMFACILIT [ITF]`;
+- exige que a chave `ITMREF STOFCY` retornada seja exatamente a enviada;
+- rejeita ficha existente para outro artigo ou estabelecimento;
+- rejeita mensagem genérica de duplicidade sem chave verificável;
 - não trata erro genérico como sucesso;
 - não aceita resposta SOAP inválida.
 
@@ -513,6 +565,10 @@ algum item não está em `DONE`, a recepção não é enviada. O job coloca nova
 Os logs incluem a descrição do artigo, `ITMREF`, `STOFCY`, status e mensagens.
 Os payloads completos ficam em `x3_integration_log` por meio de
 `record_x3_communication()`.
+
+Quando um item fica em `ERROR`, a tela permite corrigir `ITMREF`, `STOFCY` e
+descrição. A correção grava auditoria, mantém o item como `PENDING` e não chama
+o ERP. O administrador precisa solicitar `Reprocessar etapa` depois da revisão.
 
 ### 6.4 Fluxo convencional versus uso e consumo
 
@@ -747,6 +803,13 @@ A listagem usa `limit` e `offset`, informa total e páginas e aceita 10, 25, 50
 ou 100 registros por página. O frontend formata XML e JSON, mantém o código
 técnico e permite alternar para o conteúdo original.
 
+O download pode baixar `request`, `response` ou ambos. O conteúdo individual é
+preservado sem conversão e usa MIME/extensão reais:
+
+- XML: `application/xml`, `.xml`;
+- JSON: `application/json`, `.json`;
+- texto: `text/plain`, `.txt`.
+
 Descrições são contextuais:
 
 - `YPOH` em `order_created`: criação do pedido;
@@ -807,6 +870,53 @@ A escolha da próxima etapa só aceita transições devolvidas pelo estado real:
 O backend consulta novamente os pré-requisitos. A interface não altera
 status para simular uma operação: o job correspondente precisa executar e
 confirmar no Sage X3.
+
+## 11.2 Gestão da credencial administrativa
+
+`app/static/js/admin_token.js` centraliza o token usado pelo monitoramento e
+pelas operações administrativas da validação.
+
+- primeiro acesso abre um diálogo integrado com campo `password`;
+- o token permanece somente em `sessionStorage`;
+- é possível substituir ou remover o token pela interface;
+- HTTP 403 remove a credencial, abre novo diálogo e permite uma única nova
+  tentativa;
+- HTTP 503 é exibido como servidor sem token configurado, sem solicitar uma
+  credencial inválida;
+- não há `window.prompt()` nem loop automático de requisições.
+
+## 11.3 Visualização e edição dos dados da NF-e
+
+`GET /api/v1/xml/validacao/{id}` devolve todos os itens, totais, IDs e a data
+ISO usada na edição. O card **Dados do XML** mostra cabeçalho, valores e a
+tabela completa de itens.
+
+`PUT /api/v1/xml/validacao/{id}/data` exige token administrativo e aceita:
+
+- número, série, data de emissão, fornecedor, CNPJ e total da nota;
+- código, descrição, quantidade, unidade, preço, total e CFOP dos itens.
+
+A chave da NF-e não integra o contrato e permanece imutável.
+
+Validações:
+
+- quantidades e valores não negativos;
+- CNPJ com 11 ou 14 dígitos;
+- CFOP com quatro dígitos;
+- `quantidade × valor unitário = total do item`;
+- soma dos itens igual ao total da nota;
+- bloqueio com evento ativo ou nota já recebida/faturada.
+
+Se o CNPJ mudar, o fornecedor é consultado novamente no X3. A edição é recusada
+quando não existe fornecedor correspondente, evitando reutilizar o código do
+CNPJ anterior.
+
+Associações locais afetadas são invalidadas. A nota volta para `PENDENTE` e o
+backend agenda `find_purchase_order`, `validate_selected_purchase_order` ou
+`update_order`, conforme o pedido e sua classificação.
+
+`xml_import_change` registra nota, tracking, responsável, motivo, data, campos
+alterados e valores antigos/novos. O XML recebido não é reescrito.
 
 ## 12. Diagramas
 
@@ -939,7 +1049,11 @@ flowchart LR
 | Como pedidos são pontuados | `app/modules/xml_import/service.py` | `XMLMatcher.match()` e `_score_candidates()` |
 | Como itens XML e X3 são associados | `app/modules/xml_import/service.py` | `XMLMatcher.assign_items()` |
 | Como a classificação de uso e consumo é decidida | `app/modules/xml_import/service.py` | `XMLMatcher.classificar_uso_consumo()` |
+| Como a pontuação financeira de uso e consumo funciona | `app/modules/xml_import/service.py` | `_score_financeiro_uso_consumo()` |
 | Como os CFOPs de uso e consumo são configurados | `app/modules/application_settings/service.py` | `update_consumption_cfops()` |
+| Como editar dados do XML | `app/modules/xml_import/api.py` | `update_xml_data()` |
+| Como editar dados de YITF com erro | `app/modules/xml_import/api.py` | `correct_yitf_data()` |
+| Como auditar alterações administrativas | `app/modules/xml_import/repository.py` | `create_change_audit()` |
 | Como o artigo é localizado | `app/workers/helper.py` | `fetch_products()` |
 | Como o artigo é criado | `app/modules/purchase_order/service.py` | `PurchaseOrderService.create_product()` |
 | Como o YITM é montado | `app/modules/purchase_order/integrations/x3/mapper.py` | `product_to_x3_param_xml()` |
@@ -974,6 +1088,8 @@ flowchart LR
 | Como identificar XML, JSON ou texto | `app/modules/integration_monitoring/content.py` | `detect_content_format()` |
 | Como separar sucesso HTTP de funcional | `app/modules/integration_monitoring/content.py` | `analyze_communication_result()` |
 | Como alterar descrições de operações X3 | `app/modules/integration_monitoring/service.py` | `OPERATION_LABELS` e `_operation_context()` |
+| Como o token administrativo é gerenciado | `app/static/js/admin_token.js` | `AdminToken` |
+| Como o download escolhe MIME/extensão | `app/modules/integration_monitoring/api.py` | `download_integration()` |
 
 ## 14. Testes
 
@@ -998,6 +1114,12 @@ Outros testes relevantes:
 - `test/test_integration_monitoring.py`: SOAP HTTP 200 com `status=0`,
   identificação de XML/JSON/texto, paginação e proteção das rotas;
 - `test/test_xml.py`: mensagem simples para XML duplicado.
+- `test/test_xml_editing.py`: edição, auditoria, bloqueio com processamento
+  ativo, inconsistência de totais e correção de YITF.
+- `test/test_purchase_order_selection.py`: margem com evidência forte,
+  concorrente fraco, ambiguidade real e ranking global.
+- `test/test_consumption_cfops.py`: regra financeira, totais iguais/diferentes,
+  ambiguidade e encaminhamento para `update_order`.
 
 Comandos úteis:
 

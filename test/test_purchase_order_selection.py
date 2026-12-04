@@ -28,6 +28,14 @@ from app.workers.helper import match_xml_items_to_order
 from app.workers.schemas.match import MatchExtra
 
 
+class EmptySettingsService:
+    def __init__(self, *args, **kwargs):
+        pass
+
+    async def get_consumption_cfops(self):
+        return []
+
+
 def make_xml_item(
     description="PARAFUSO SEXTAVADO ACO INOX",
     quantity=10,
@@ -154,6 +162,90 @@ async def test_single_high_confidence_order_remains_automatic(monkeypatch):
     assert result["tipo"].value == "unico"
     assert result["pedido"].pedido == "PO001"
     assert result["confianca"] >= Decimal("0.90")
+
+
+@pytest.mark.anyio
+async def test_close_margin_keeps_strong_best_when_second_is_weak(monkeypatch):
+    matcher = XMLMatcher(client=None, embedding_service=None)
+    orders = [make_order("PO001"), make_order("PO002")]
+
+    def candidates(nf, normalized):
+        return [
+            {
+                "raw": orders[0],
+                "score": Decimal("0.969"),
+                "score_valor": Decimal(1),
+                "score_itens": Decimal("0.98"),
+                "itens": [],
+                "linhas_ambiguas": False,
+                "linhas_incompativeis": False,
+                "modo_associacao": "convencional",
+            },
+            {
+                "raw": orders[1],
+                "score": Decimal("0.94"),
+                "score_valor": Decimal(1),
+                "score_itens": Decimal("0.55"),
+                "itens": [],
+                "linhas_ambiguas": False,
+                "linhas_incompativeis": True,
+                "modo_associacao": "convencional",
+            },
+        ]
+
+    async def normalize(order):
+        return normalized_order(order.pedido)
+
+    monkeypatch.setattr(matcher, "_normalizar_pedido", normalize)
+    monkeypatch.setattr(matcher, "_score_candidates", candidates)
+
+    result = await matcher.match(make_xml(), orders)
+
+    assert result["tipo"] == TipoPedido.UNICO
+    assert result["pedido"].pedido == "PO001"
+
+
+@pytest.mark.anyio
+async def test_close_margin_with_two_strong_candidates_requires_selection(
+    monkeypatch,
+):
+    matcher = XMLMatcher(client=None, embedding_service=None)
+    orders = [make_order("PO001"), make_order("PO002")]
+
+    def candidates(nf, normalized):
+        return [
+            {
+                "raw": orders[0],
+                "score": Decimal("0.969"),
+                "score_valor": Decimal(1),
+                "score_itens": Decimal("0.96"),
+                "itens": [],
+                "linhas_ambiguas": False,
+                "linhas_incompativeis": False,
+                "modo_associacao": "convencional",
+            },
+            {
+                "raw": orders[1],
+                "score": Decimal("0.94"),
+                "score_valor": Decimal(1),
+                "score_itens": Decimal("0.93"),
+                "itens": [],
+                "linhas_ambiguas": False,
+                "linhas_incompativeis": False,
+                "modo_associacao": "convencional",
+            },
+        ]
+
+    async def normalize(order):
+        return normalized_order(order.pedido)
+
+    monkeypatch.setattr(matcher, "_normalizar_pedido", normalize)
+    monkeypatch.setattr(matcher, "_score_candidates", candidates)
+
+    result = await matcher.match(make_xml(), orders)
+
+    assert result["tipo"] == TipoPedido.DUVIDA
+    assert result["motivo"] == "CANDIDATOS_MUITO_PROXIMOS"
 
 
 @pytest.mark.anyio
@@ -1174,6 +1266,7 @@ async def test_manual_selection_enqueues_validation_after_supplier_check(
             saved_orders.append(kwargs)
 
     monkeypatch.setattr(api, "OutBoxService", CapturingOutboxService)
+    monkeypatch.setattr(api, "ApplicationSettingsService", EmptySettingsService)
     class CompleteManualAssociations:
         def __init__(self, session):
             pass
@@ -1235,6 +1328,7 @@ async def test_manual_selection_rejects_missing_item_associations(monkeypatch):
         api, "TrackingService", lambda session, client: FakeTrackingService(tracking)
     )
     monkeypatch.setattr(api, "OutBoxService", FakeOutboxService)
+    monkeypatch.setattr(api, "ApplicationSettingsService", EmptySettingsService)
 
     async def correct_summary(cnpj, order_number, client):
         return make_order(order_number)
@@ -1275,6 +1369,93 @@ async def test_manual_selection_rejects_missing_item_associations(monkeypatch):
 
     assert exc.value.status_code == 422
     assert "Associe e salve todos os itens" in exc.value.detail
+
+
+@pytest.mark.anyio
+async def test_manual_selection_of_consumption_order_skips_item_associations(
+    monkeypatch,
+):
+    api = __import__("app.modules.xml_import.api", fromlist=["*"])
+    tracking = make_tracking()
+    tracking.xml_import.items = [SimpleNamespace(id=1)]
+    created_events = []
+    saved_orders = []
+
+    monkeypatch.setattr(
+        api, "TrackingService", lambda session, client: FakeTrackingService(tracking)
+    )
+
+    class ConsumptionSettings:
+        def __init__(self, session):
+            pass
+
+        async def get_consumption_cfops(self):
+            return ["1556"]
+
+    class FakeOutbox:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def create(self, event):
+            created_events.append(event)
+
+    class FakeOrderService:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def save_purchase_order(self, **kwargs):
+            saved_orders.append(kwargs)
+
+    class AssociationsMustNotRun:
+        def __init__(self, session):
+            raise AssertionError("Uso e consumo não exige associação individual")
+
+    async def correct_summary(cnpj, order_number, client):
+        return make_order(order_number)
+
+    async def order_items(order_number, client):
+        return [
+            MatchExtra(
+                nome="DESPESAS COPA",
+                quantidade=1,
+                valor_unitario=100,
+                linha=1000,
+                item_referencia="GENERICO",
+                codigo_fornecedor="FOR001",
+                codigo_fiscal="1556",
+            )
+        ]
+
+    monkeypatch.setattr(api, "ApplicationSettingsService", ConsumptionSettings)
+    monkeypatch.setattr(api, "OutBoxService", FakeOutbox)
+    monkeypatch.setattr(api, "MatchResultService", AssociationsMustNotRun)
+    monkeypatch.setattr(api, "get_order_summary_for_supplier", correct_summary)
+    monkeypatch.setattr(api, "get_order_by_order_number", order_items)
+    monkeypatch.setattr(
+        "app.modules.purchase_order.service.PurchaseOrderService",
+        FakeOrderService,
+    )
+
+    class FakeSession:
+        def add(self, model):
+            pass
+
+        async def commit(self):
+            pass
+
+    response = await api.execute_action(
+        request=ActionRequest(
+            action=TipoAcao.SEARCH_MANUAL,
+            xmlId=10,
+            numeroPedido="PO001",
+        ),
+        session=FakeSession(),
+        x3_client=None,
+    )
+
+    assert response["success"] is True
+    assert saved_orders[0]["tipo_associacao"].value == "uso_consumo"
+    assert created_events[0].event_type == "validate_selected_purchase_order"
 
 
 def test_page_size_above_limit_is_rejected_by_api(monkeypatch):
