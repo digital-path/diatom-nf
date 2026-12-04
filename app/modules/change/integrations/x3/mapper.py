@@ -3,8 +3,14 @@ from lxml.etree import CDATA
 from typing import Optional
 
 from app.core.integrations.x3 import X3HttpClient
-from app.modules.change.integrations.x3.parser import extract_statret_msgret
-from app.modules.xml_import.exceptions.exceptions import ModificationAnotherCursorException
+from app.modules.change.integrations.x3.parser import (
+    extract_statret_msgret,
+    extract_x3_save_status,
+)
+from app.modules.xml_import.exceptions.exceptions import (
+    DefinitiveIntegrationException,
+    ModificationAnotherCursorException,
+)
 from app.modules.xml_import.integrations.x3.util import to_text
 
 from .xml import xml_update_template, xml_delete_num_1_template, xml_run_iva
@@ -16,6 +22,8 @@ class SageX3SOAPHandler:
     def __init__(self, client: X3HttpClient):
         self.xml_str = xml_update_template
         self.client = client
+        self.last_response_status = None
+        self.last_response_messages = []
         self._internal_root = None
         self.parser = etree.XMLParser(recover=True, remove_blank_text=True)
         self.root = etree.fromstring(self.xml_str.encode(), parser=self.parser)
@@ -140,6 +148,14 @@ class SageX3SOAPHandler:
         )
         with open("response_update.xml", "w", encoding="utf-8") as f:
             f.write(response.text)
+        status, messages = extract_x3_save_status(response.text)
+        self.last_response_status = status
+        self.last_response_messages = messages
+        if status != 1:
+            raise DefinitiveIntegrationException(
+                f"O Sage X3 rejeitou a atualização do pedido. "
+                f"status={status}, mensagens={messages}"
+            )
         return response
 
 

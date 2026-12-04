@@ -431,14 +431,14 @@ async def test_product_lookup_failure_never_falls_back_to_yitm(monkeypatch):
 
     monkeypatch.setattr(helper, "create_product", fake_create_product)
 
-    result = await helper.process_item(
-        make_item(),
-        FakePurchaseOrderService(),
-        FakeMatchResultService(),
-        extra=MatchExtra(codigo_fiscal="5102"),
-    )
+    with pytest.raises(httpx.ConnectTimeout, match="indisponível"):
+        await helper.process_item(
+            make_item(),
+            FakePurchaseOrderService(),
+            FakeMatchResultService(),
+            extra=MatchExtra(codigo_fiscal="5102"),
+        )
 
-    assert result is None
     assert created == []
 
 

@@ -43,3 +43,12 @@ class DefinitiveIntegrationException(AppException):
     def __init__(self, message: str):
         self.message = message
         super().__init__(message)
+
+
+class OrderItemConfirmationException(AppException):
+    """Composição do pedido não confirmada integralmente pelo Sage X3."""
+
+    def __init__(self, message: str, *, diagnostic: dict):
+        self.message = message
+        self.diagnostic = diagnostic
+        super().__init__(message)

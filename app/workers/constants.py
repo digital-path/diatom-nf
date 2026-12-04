@@ -12,3 +12,4 @@ LOCKED_EVENT_RETRY_DELAY_SECONDS: int = (
     30  # Tempo em segundos para re-tentar processar um evento que está locked
 )
 EMAIL_TIME_SLEEP_SECONDS: int = 30
+ORDER_CONFIRMATION_DELAYS_SECONDS: tuple[int, ...] = (1, 2, 4, 8)

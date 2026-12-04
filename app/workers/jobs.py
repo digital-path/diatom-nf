@@ -1,6 +1,7 @@
 import asyncio
 from asyncio import sleep
 
+import httpx
 from sqlalchemy import select
 
 from app.core.enums.fiscal_status import FiscalDocumentStatus
@@ -25,6 +26,7 @@ from app.modules.reception.service import ReceptionService
 from app.modules.xml_import.exceptions.exceptions import (
     DefinitiveIntegrationException,
     ModificationAnotherCursorException,
+    OrderItemConfirmationException,
 )
 from app.modules.xml_import.integrations.x3.http.query import (
     get_order_by_cnpj_fornecedor,
@@ -50,7 +52,9 @@ from app.workers.helper import (
     order_lines_total,
     process_item,
     reconcile_order_lines,
+    reconcile_order_lines_detailed,
 )
+from app.workers.constants import ORDER_CONFIRMATION_DELAYS_SECONDS
 from app.workers.schemas.match import MatchExtra
 from app.workers.util import backoff_seconds
 from app.shared.models.tracking import DocumentTrackingModel
@@ -111,6 +115,28 @@ def _expanded_order_line(line: int | None) -> int | None:
     if line is None:
         return None
     return int(line) * 1000 if int(line) < 1000 else int(line)
+
+
+def _preparation_failures(results: list, items: list) -> list[dict]:
+    """Associa cada falha de preparação ao item que a originou."""
+    failures = []
+    for item, result in zip(items, results, strict=True):
+        if isinstance(result, ItemMatchResult):
+            continue
+        failures.append(
+            {
+                "item_id": getattr(item, "id", None),
+                "description": getattr(item, "product_description", None),
+                "ncm": getattr(item, "product_code", None),
+                "error_type": (
+                    result.__class__.__name__
+                    if isinstance(result, Exception)
+                    else "RetornoInesperado"
+                ),
+                "error": str(result) if isinstance(result, Exception) else repr(result),
+            }
+        )
+    return failures
 
 
 def _is_duplicate_invoice_key_error(errors: list[dict[str, str]]) -> bool:
@@ -1022,14 +1048,15 @@ async def create_product(event: OutboxContext) -> None:
 
     results = await asyncio.gather(*tasks, return_exceptions=True)
     produtos = [r for r in results if isinstance(r, ItemMatchResult)]
-    errors = [result for result in results if isinstance(result, Exception)]
-    if errors or len(produtos) != len(items):
+    failures = _preparation_failures(results, items)
+    if failures or len(produtos) != len(items):
         logger.error(
             f"Falha ao preparar produtos da nota {xml_import_model.id}: "
-            f"resultados={len(produtos)}/{len(items)} erros={errors}"
+            f"resultados={len(produtos)}/{len(items)} falhas={failures}"
         )
         raise RuntimeError(
-            "Não foi possível criar ou localizar todos os produtos da nota"
+            "Não foi possível criar ou localizar todos os produtos da nota. "
+            f"Itens com falha: {[failure['item_id'] for failure in failures]}"
         )
     session.add_all(produtos)
 
@@ -1250,6 +1277,213 @@ async def billing_created(event: OutboxContext) -> None:
     await session.commit()
 
 
+def _expected_line_diagnostic(item) -> dict:
+    """Serializa uma linha esperada para diagnóstico de confirmação."""
+    return {
+        "xml_item_id": getattr(item, "item_id", None),
+        "description": getattr(item, "nome", None),
+        "itmref": getattr(item, "item_referencia", None),
+        "quantity": str(getattr(item, "quantidade", None)),
+        "unit_price": str(getattr(item, "valor_unitario", None)),
+        "line_total": str(
+            order_lines_total([item])
+            if getattr(item, "quantidade", None) is not None
+            and getattr(item, "valor_unitario", None) is not None
+            else None
+        ),
+    }
+
+
+def _returned_line_diagnostic(item) -> dict:
+    """Serializa uma linha retornada pelo X3 para diagnóstico."""
+    return {
+        "poplin": getattr(item, "linha", None),
+        "itmref": getattr(item, "item_referencia", None),
+        "quantity": str(getattr(item, "quantidade", None)),
+        "unit_price": str(getattr(item, "valor_unitario", None)),
+        "line_total": str(
+            order_lines_total([item])
+            if getattr(item, "quantidade", None) is not None
+            and getattr(item, "valor_unitario", None) is not None
+            else None
+        ),
+    }
+
+
+def _confirmation_message(
+    *,
+    xml_import_model,
+    order: str,
+    expected_items: list,
+    confirmed_count: int,
+    diagnostics: list[dict],
+) -> str:
+    """Cria uma mensagem curta para a exceção de confirmação."""
+    first = diagnostics[0] if diagnostics else {}
+    first_expected = (
+        expected_items[first["expected_index"]]
+        if first and first.get("expected_index") is not None
+        else None
+    )
+    detail = (
+        f" Item ITMREF={first.get('itmref')} motivo={first.get('reason')}."
+        if first
+        else ""
+    )
+    description = (
+        f" Descrição={getattr(first_expected, 'nome', None)!r}."
+        if first_expected
+        else ""
+    )
+    return (
+        "Falha ao confirmar a composição do pedido no Sage X3. "
+        f"NF={getattr(xml_import_model, 'numero_nfe', None)} Pedido={order}. "
+        f"Itens esperados={len(expected_items)} "
+        f"confirmados={confirmed_count}.{detail}{description}"
+    )
+
+
+async def _confirm_order_composition(
+    *,
+    matcher,
+    order: str,
+    expected_items: list,
+    xml_import_model,
+    soap_status=None,
+    soap_messages: list[str] | None = None,
+):
+    """
+    Aguarda a composição ficar visível no X3 com tentativas limitadas.
+
+    A inclusão não é repetida aqui. Cada tentativa apenas consulta e reconcilia
+    o estado atual. Em falha de consulta, preserva a exceção original.
+    """
+    query_errors = []
+    query_exception = None
+    diagnostics = []
+    current_items = []
+    assignments = {}
+
+    for attempt, delay in enumerate((0, *ORDER_CONFIRMATION_DELAYS_SECONDS), start=1):
+        if delay:
+            await sleep(delay)
+        try:
+            current_items = await matcher.match_itens({"pedido": order}) or []
+            query_exception = None
+        except (httpx.HTTPError, ValueError, TypeError, KeyError) as exc:
+            query_exception = exc
+            query_errors.append(
+                {
+                    "attempt": attempt,
+                    "category": (
+                        "communication"
+                        if isinstance(exc, httpx.HTTPError)
+                        else "invalid_response"
+                    ),
+                    "error_type": exc.__class__.__name__,
+                    "error": str(exc),
+                }
+            )
+            logger.warning(
+                "Falha de comunicação ao confirmar itens | nota={} nf={} "
+                "pedido={} tentativa={} erro={}: {}".format(
+                    xml_import_model.id,
+                    getattr(xml_import_model, "numero_nfe", None),
+                    order,
+                    attempt,
+                    exc.__class__.__name__,
+                    exc,
+                )
+            )
+            continue
+
+        assignments, unmatched, diagnostics = reconcile_order_lines_detailed(
+            expected_items,
+            current_items,
+        )
+        diagnostic = {
+            "xml_import_id": xml_import_model.id,
+            "numero_nfe": getattr(xml_import_model, "numero_nfe", None),
+            "order": order,
+            "stage": "confirmacao_itens",
+            "attempt": attempt,
+            "expected_count": len(expected_items),
+            "confirmed_count": len(assignments),
+            "expected_items": [
+                _expected_line_diagnostic(item) for item in expected_items
+            ],
+            "returned_items": [
+                _returned_line_diagnostic(item) for item in current_items
+            ],
+            "unmatched_returned_lines": [
+                _returned_line_diagnostic(item) for _, item in unmatched
+            ],
+            "item_diagnostics": diagnostics,
+            "query_errors": query_errors,
+            "soap_status": soap_status,
+            "soap_messages": soap_messages or [],
+        }
+        if len(assignments) == len(expected_items):
+            logger.info(
+                "Composição confirmada | nota={} nf={} pedido={} tentativa={} "
+                "itens={}".format(
+                    xml_import_model.id,
+                    getattr(xml_import_model, "numero_nfe", None),
+                    order,
+                    attempt,
+                    len(assignments),
+                )
+            )
+            return current_items, assignments
+
+        logger.warning(
+            "Composição ainda incompleta no X3 | nota={} nf={} pedido={} "
+            "tentativa={} esperados={} confirmados={} diagnostico={}".format(
+                xml_import_model.id,
+                getattr(xml_import_model, "numero_nfe", None),
+                order,
+                attempt,
+                len(expected_items),
+                len(assignments),
+                diagnostic,
+            )
+        )
+
+    final_diagnostic = {
+        "xml_import_id": xml_import_model.id,
+        "numero_nfe": getattr(xml_import_model, "numero_nfe", None),
+        "order": order,
+        "stage": "confirmacao_itens",
+        "expected_count": len(expected_items),
+        "confirmed_count": len(assignments),
+        "expected_items": [
+            _expected_line_diagnostic(item) for item in expected_items
+        ],
+        "returned_items": [
+            _returned_line_diagnostic(item) for item in current_items
+        ],
+        "item_diagnostics": diagnostics,
+        "query_errors": query_errors,
+        "soap_status": soap_status,
+        "soap_messages": soap_messages or [],
+    }
+    logger.error(
+        "Falha ao confirmar composição no X3 | diagnostico={}".format(
+            final_diagnostic
+        )
+    )
+    raise OrderItemConfirmationException(
+        _confirmation_message(
+            xml_import_model=xml_import_model,
+            order=order,
+            expected_items=expected_items,
+            confirmed_count=len(assignments),
+            diagnostics=diagnostics,
+        ),
+        diagnostic=final_diagnostic,
+    ) from query_exception
+
+
 async def _remove_order_lines(
     *,
     client,
@@ -1414,13 +1648,16 @@ async def update_order(event: OutboxContext) -> None:
 
     results = await asyncio.gather(*tasks, return_exceptions=True)
     produtos = [r for r in results if isinstance(r, ItemMatchResult)]
-    errors = [result for result in results if isinstance(result, Exception)]
-    if errors or len(produtos) != len(items):
+    failures = _preparation_failures(results, items)
+    if failures or len(produtos) != len(items):
         logger.error(
             f"Falha ao preparar os itens da nota {xml_import_model.id} para o "
-            f"pedido {order}: erros={errors}"
+            f"pedido {order}: falhas={failures}"
         )
-        raise RuntimeError("Não foi possível preparar todos os itens da nota")
+        raise RuntimeError(
+            "Não foi possível preparar todos os itens da nota. "
+            f"Itens com falha: {[failure['item_id'] for failure in failures]}"
+        )
 
     valor_nota = matcher._valor_monetario(xml_import_model.valor_total_nfe)
     if order_lines_total(produtos) != valor_nota:
@@ -1450,14 +1687,14 @@ async def update_order(event: OutboxContext) -> None:
             )
 
         await xml_x3_handler.send_request()
-        await asyncio.sleep(5)
-        current_items = await matcher.match_itens({"pedido": order}) or []
-        assignments, _ = reconcile_order_lines(produtos, current_items)
-        if len(assignments) != len(produtos):
-            raise RuntimeError(
-                f"O X3 não confirmou todos os itens da nota "
-                f"{xml_import_model.id} no pedido {order}"
-            )
+        current_items, assignments = await _confirm_order_composition(
+            matcher=matcher,
+            order=order,
+            expected_items=produtos,
+            xml_import_model=xml_import_model,
+            soap_status=xml_x3_handler.last_response_status,
+            soap_messages=xml_x3_handler.last_response_messages,
+        )
 
     matched_lines = [current_items[index] for index in assignments.values()]
     if order_lines_total(matched_lines) != valor_nota:

@@ -220,7 +220,17 @@ async def process_item(
             )
 
         except Exception as e:
-            logger.error(f"Erro ao processar item {item.id}: {e}")
+            logger.exception(
+                "Falha ao preparar item | item_id={} descricao={!r} "
+                "ncm={} operacao={}: {}".format(
+                    item.id,
+                    item.product_description,
+                    item.product_code,
+                    tipo_associacao.value,
+                    e,
+                )
+            )
+            raise
 
 
 def generic_item(items: list[MatchExtra]) -> MatchExtra | None:
@@ -304,21 +314,96 @@ def reconcile_order_lines(
         É usado na atualização de pedidos para tornar a operação repetível. Cada
         linha atual só pode ser consumida uma vez.
     """
+    assignments, unmatched, _ = reconcile_order_lines_detailed(
+        expected_items,
+        current_lines,
+    )
+    return assignments, [item for _, item in unmatched]
+
+
+def reconcile_order_lines_detailed(
+    expected_items: list,
+    current_lines: list[MatchExtra],
+) -> tuple[dict[int, int], list[tuple[int, MatchExtra]], list[dict]]:
+    """
+    Reconcilia linhas e explica por que cada item esperado ficou sem par.
+
+    A comparação continua determinística por ITMREF, quantidade e preço, com
+    `Decimal` de quatro casas. Cada linha retornada pelo X3 só pode confirmar
+    um item esperado.
+    """
     unmatched = list(enumerate(current_lines))
     assignments: dict[int, int] = {}
+    diagnostics: list[dict] = []
 
     for expected_index, expected in enumerate(expected_items):
         signature = order_line_signature(expected)
         if signature is None:
+            diagnostics.append(
+                {
+                    "expected_index": expected_index,
+                    "reason": "ITMREF_AUSENTE_NO_ESPERADO",
+                }
+            )
             continue
 
-        for position, (current_index, current) in enumerate(unmatched):
+        match_position = None
+        for position, (_, current) in enumerate(unmatched):
             if order_line_signature(current) == signature:
-                assignments[expected_index] = current_index
-                unmatched.pop(position)
+                match_position = position
                 break
+        if match_position is not None:
+            current_index, _ = unmatched.pop(match_position)
+            assignments[expected_index] = current_index
+            continue
 
-    return assignments, [item for _, item in unmatched]
+        expected_ref, expected_qty, expected_price = signature
+        same_reference = [
+            current
+            for _, current in unmatched
+            if str(getattr(current, "item_referencia", "")).strip() == expected_ref
+        ]
+        quantity_matches = [
+            current
+            for current in same_reference
+            if _line_decimal(getattr(current, "quantidade", None)) == expected_qty
+        ]
+        price_matches = [
+            current
+            for current in same_reference
+            if _line_decimal(getattr(current, "valor_unitario", None))
+            == expected_price
+        ]
+        if not same_reference:
+            reason = "REFERENCIA_AUSENTE_NO_RETORNO"
+        elif not quantity_matches and not price_matches:
+            reason = "QUANTIDADE_E_PRECO_DIVERGENTES"
+        elif not quantity_matches:
+            reason = "QUANTIDADE_DIVERGENTE"
+        elif not price_matches:
+            reason = "PRECO_DIVERGENTE"
+        else:
+            reason = "LINHA_NAO_DISPONIVEL_POR_EXCLUSIVIDADE"
+        diagnostics.append(
+            {
+                "expected_index": expected_index,
+                "reason": reason,
+                "itmref": expected_ref,
+                "expected_quantity": str(expected_qty),
+                "expected_price": str(expected_price),
+                "returned_candidates": [
+                    {
+                        "poplin": getattr(current, "linha", None),
+                        "itmref": getattr(current, "item_referencia", None),
+                        "quantity": str(getattr(current, "quantidade", None)),
+                        "price": str(getattr(current, "valor_unitario", None)),
+                    }
+                    for current in same_reference
+                ],
+            }
+        )
+
+    return assignments, unmatched, diagnostics
 
 
 def order_lines_total(items: list[MatchExtra]) -> Decimal:

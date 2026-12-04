@@ -649,6 +649,8 @@ async def test_update_order_is_idempotent_and_removes_original_after_insert(
 
     class FakeSOAPHandler:
         fail_send = False
+        last_response_status = 1
+        last_response_messages = []
 
         def __init__(self, client):
             pass
@@ -757,6 +759,20 @@ async def test_update_order_is_idempotent_and_removes_original_after_insert(
     assert len(x3_state) == 4
     assert operations[-1] == ("remove", 1000)
     assert len(created_events) == 1
+
+    async def fail_confirmation(**kwargs):
+        raise RuntimeError("composição não confirmada")
+
+    x3_state[:] = [generic]
+    tracking.status = FiscalDocumentStatus.ORDER_FOUND
+    operations.clear()
+    created_events.clear()
+    monkeypatch.setattr(jobs, "_confirm_order_composition", fail_confirmation)
+
+    with pytest.raises(RuntimeError, match="não confirmada"):
+        await jobs.update_order.__wrapped__(event)
+
+    assert not any(operation[0] == "remove" for operation in operations)
 
 
 def test_reconciliation_does_not_reuse_order_lines():

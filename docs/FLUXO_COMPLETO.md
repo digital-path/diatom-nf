@@ -403,6 +403,37 @@ Antes de remover as linhas antigas, o job confirma que os novos itens existem,
 que os totais coincidem e que a reconciliação não reutiliza a mesma linha. A
 operação é preparada para retry e evita duplicar linhas.
 
+### 5.5.1 Confirmação assíncrona da composição
+
+Depois do YPOH, `update_order()` envia a inclusão uma única vez e consulta o
+pedido com tentativas definidas em
+`app/workers/constants.ORDER_CONFIRMATION_DELAYS_SECONDS`.
+
+Em cada tentativa:
+
+1. consulta novamente as linhas;
+2. reconcilia por `ITMREF`, quantidade e preço com `Decimal`;
+3. encerra imediatamente quando todas as linhas forem encontradas;
+4. registra exatamente quais linhas estão ausentes ou divergentes;
+5. aguarda o próximo intervalo quando a composição ainda estiver incompleta.
+
+Timeout ou falha HTTP durante a consulta não autoriza uma nova inclusão. O job
+falha com a exceção original preservada e, no retry do Outbox, consulta
+primeiro o estado atual do pedido. Somente linhas ainda inexistentes são
+enviadas novamente.
+
+As linhas antigas continuam preservadas até a confirmação integral das novas
+linhas. Uma falha de confirmação gera
+`OrderItemConfirmationException`, com diagnóstico contendo:
+
+- nota, NF e pedido;
+- itens esperados;
+- linhas retornadas pelo X3;
+- itens confirmados e não confirmados;
+- divergências de quantidade ou preço;
+- mensagens e status funcional do SOAP;
+- erros de comunicação das consultas.
+
 ### 5.6 Criação de um pedido novo
 
 `POST /api/v1/xml/action` com `CREATE_ORDER`:
@@ -1077,6 +1108,8 @@ flowchart LR
 | Como um pedido é criado | `app/modules/purchase_order/service.py` | `create_order()` |
 | Como o YPOH é montado | `app/modules/purchase_order/integrations/x3/mapper.py` | `build_ypoh_object_xml()` |
 | Como um pedido é atualizado | `app/workers/jobs.py` | `update_order()` |
+| Como aguardar/confirmar linhas incluídas no X3 | `app/workers/jobs.py` | `_confirm_order_composition()` |
+| Como diagnosticar linhas esperadas e retornadas | `app/workers/helper.py` | `reconcile_order_lines_detailed()` |
 | Como linhas antigas são removidas | `app/workers/jobs.py` | `_remove_order_lines()` |
 | Como um item é preparado | `app/workers/helper.py` | `process_item()` |
 | Como a recepção é consultada | `app/modules/reception/service.py` | `get_by_pohnum()` |
