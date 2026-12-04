@@ -309,19 +309,7 @@ function renderErpData(erp, found, selectionRequired, operationInProgress) {
   var container = document.getElementById('erpData');
   var card = document.getElementById('erpCard');
 
-  if (operationInProgress) {
-    card.classList.remove('not-found');
-    container.innerHTML =
-      '<div class="not-found-icon">' +
-      '<i class="fas fa-spinner fa-spin"></i>' +
-      '</div>' +
-      '<p class="not-found-text">' +
-      escapeHtml((erp && erp.status) || 'Operação em andamento no ERP...') +
-      '</p>';
-    return;
-  }
-
-  if (!found || !erp) {
+  if ((!found && !operationInProgress) || !erp) {
     card.classList.add('not-found');
     container.innerHTML =
       '<div class="not-found-icon">' +
@@ -348,11 +336,11 @@ function renderErpData(erp, found, selectionRequired, operationInProgress) {
     '</div>' +
     '<div class="info-item">' +
     '<span class="info-label">Número Recepção</span>' +
-    '<span class="info-value highlight">' + (erp.numero_recepcao || 'N/A') + '</span>' +
+    '<span class="info-value highlight">' + (erp.numero_recepcao || 'Ainda não criada') + '</span>' +
     '</div>' +
     '<div class="info-item">' +
     '<span class="info-label">Número Fatura</span>' +
-    '<span class="info-value highlight">' + (erp.numero_fatura || 'N/A') + '</span>' +
+    '<span class="info-value highlight">' + (erp.numero_fatura || 'Ainda não criada') + '</span>' +
     '</div>' +
     '<div class="info-item">' +
     '<span class="info-label">Status</span>' +
@@ -365,8 +353,22 @@ function renderErpData(erp, found, selectionRequired, operationInProgress) {
     '</div>' +
     '<div class="info-item">' +
     '<span class="info-label">Total Itens</span>' +
-    '<span class="info-value">' + (erp.itens?.length || 0) + ' produto(s)</span>' +
+    '<span class="info-value">' + (erp.itens?.length
+      ? (erp.itens.length + ' item(ns) disponível(is)')
+      : 'Itens ainda não disponíveis') + '</span>' +
     '</div>' +
+    ((erp.itens?.length)
+      ? '<div class="erp-items-summary full-width">' + erp.itens.map(function (item) {
+          return '<span class="erp-item-chip">' +
+            escapeHtml(item.codigo || '—') + ' · ' +
+            escapeHtml(item.descricao || 'Sem descrição') + '</span>';
+        }).join('') + '</div>'
+      : '') +
+    (operationInProgress
+      ? '<div class="erp-progress-note"><i class="fas fa-spinner fa-spin"></i> ' +
+        escapeHtml(erp.status || 'Processamento em andamento no Sage X3.') +
+        '</div>'
+      : '') +
     '</div>';
 }
 
@@ -1053,8 +1055,6 @@ function renderPurchaseOrderRows(orders) {
       '<button type="button" class="order-items-toggle-btn" data-order-index="' +
       index + '" aria-expanded="false" aria-controls="order-items-' + index + '">' +
       '<i class="fas fa-chevron-down"></i> Ver itens</button>' +
-      '<button type="button" class="order-select-btn" data-order-index="' +
-      index + '">Selecionar</button>' +
       '</div></td>' +
       '</tr>' +
       '<tr class="order-details-row hidden" id="order-items-' + index +
@@ -1074,17 +1074,6 @@ function renderPurchaseOrderRows(orders) {
     });
   });
 
-  body.querySelectorAll('.order-select-btn').forEach(function (button) {
-    button.addEventListener('click', function () {
-      var order = orderSelectionState.currentOrders[
-        Number(button.getAttribute('data-order-index'))
-      ];
-      if (!order) return;
-      pendingManualOrder = order;
-      currentAction = 'search_manual';
-      showModal('search_manual');
-    });
-  });
 }
 
 function orderItemsCacheKey(orderNumber) {
@@ -2055,6 +2044,14 @@ function buildPayload(action, extraData) {
 // ==========================================
 
 document.addEventListener('DOMContentLoaded', function () {
+  var statusSection = document.getElementById('statusSection');
+  var userActionsSection = document.getElementById('userActionsSection');
+  if (statusSection && userActionsSection && statusSection.parentNode) {
+    statusSection.parentNode.insertBefore(
+      userActionsSection,
+      statusSection.nextSibling
+    );
+  }
   // Extrair xml_id da URL automaticamente
   var xmlId = getXmlIdFromUrl();
 

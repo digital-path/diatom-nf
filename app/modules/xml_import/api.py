@@ -842,6 +842,29 @@ async def execute_action(
                 detail="O pedido selecionado não pertence ao fornecedor da nota",
             )
 
+        saved_associations = await MatchResultService(session).list_by_xml_import(
+            xml_import.id
+        )
+        saved_lines = {
+            _expanded_order_line(association.linha)
+            for association in saved_associations
+            if association.linha is not None
+        }
+        order_line_numbers = {
+            int(item.linha) for item in order_items or [] if item.linha is not None
+        }
+        if (
+            len(saved_associations) != len(xml_import.items)
+            or not saved_lines.issubset(order_line_numbers)
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    "Associe e salve todos os itens do XML às linhas do pedido "
+                    "antes de confirmar a seleção"
+                ),
+            )
+
         purchase_order_service = PurchaseOrderService(session, x3_client)
         await purchase_order_service.save_purchase_order(
             purchase_order_data=request.numero_pedido,

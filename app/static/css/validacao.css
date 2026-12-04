@@ -787,6 +787,51 @@ body {
   gap: 0;
 }
 
+#userActionsSection.visible {
+  background: #fff8e8;
+  border: 1px solid #f0c36a;
+  border-left: 5px solid var(--app-amber, #c47a09);
+  border-radius: 14px;
+  margin-bottom: 22px;
+  padding: 6px;
+}
+
+#userActionsSection .user-actions-header {
+  padding: 14px 16px 4px;
+}
+
+#userActionsSection .user-actions-header h2 {
+  color: var(--app-navy, #0b1f3a);
+  font-size: 1.05rem;
+}
+
+.erp-items-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 12px;
+}
+
+.erp-item-chip {
+  background: #eef4ff;
+  border-radius: 999px;
+  color: var(--app-navy, #0b1f3a);
+  font-size: 0.73rem;
+  padding: 6px 9px;
+}
+
+.erp-progress-note {
+  align-items: center;
+  background: #eef4ff;
+  border-radius: 9px;
+  color: var(--app-blue, #2563eb);
+  display: flex;
+  font-size: 0.82rem;
+  gap: 8px;
+  margin-top: 14px;
+  padding: 10px 12px;
+}
+
 .timeline-item {
   display: grid;
   gap: 14px;

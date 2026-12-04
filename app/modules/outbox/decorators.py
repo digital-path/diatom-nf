@@ -21,6 +21,9 @@ from app.db.session import SessionProd
 from app.modules.outbox.model import OutBoxEventModel, OutboxStatus
 from app.modules.outbox.schemas.db_schema import OutboxEventCreate, OutBoxPayload
 from app.modules.tracking.service import TrackingService
+from app.modules.xml_import.exceptions.exceptions import (
+    DefinitiveIntegrationException,
+)
 from app.shared.constants import POLLER_MAX_ATTEMPTS, POLLER_SAMPLE_RATE
 from app.shared.deps.http_client import http_client
 from app.shared.util import default_utc_now
@@ -181,6 +184,15 @@ def outbox_job(
                     return result
 
                 except Exception as e:
+                    if isinstance(e, DefinitiveIntegrationException):
+                        logger.error(f"Erro definitivo de integração: {e}")
+                        if tracking_model:
+                            tracking_model.status = FiscalDocumentStatus.ERROR
+                            tracking_model.message = str(e)
+                            session.add(tracking_model)
+                        await outbox_service.abandon_event(event, error=str(e))
+                        await session.commit()
+                        return None
                     next_retry_at = default_utc_now() + timedelta(
                         seconds=POLLER_SAMPLE_RATE
                     )
@@ -212,10 +224,9 @@ def outbox_job(
                         tracking_model.status = FiscalDocumentStatus.ERROR
                         session.add(tracking_model)
                         logger.error(error)
-                        await outbox_service.mark_failed(
+                        await outbox_service.abandon_event(
                             event=event,
-                            error=str(e),
-                            next_retry_at=next_retry_at,
+                            error=error,
                         )
 
                         return None

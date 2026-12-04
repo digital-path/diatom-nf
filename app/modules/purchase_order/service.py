@@ -4,9 +4,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import TypeAdapter
 
 from app.core.config import settings
+from app.core.enums.pedido import TipoAssociacao
 from app.core.integrations.x3 import X3HttpClient
 from app.core.logging import logger
-from app.modules.purchase_order.integrations.x3.clients import create_product
+from app.modules.purchase_order.integrations.x3.clients import (
+    create_product,
+    ensure_product_in_establishment as send_yitf,
+)
 from app.modules.purchase_order.integrations.x3.mapper import (
     build_ypoh_object_xml,
     map_purchase_order_to_x3_xml,
@@ -15,6 +19,7 @@ from app.modules.purchase_order.integrations.x3.parser import (
     extrair_itens,
     extrair_pohnum,
     get_itmref_from_soap,
+    parse_yitf_response,
     parse_products_response,
 )
 from app.modules.purchase_order.integrations.x3.units.normalizer import normalize_unit
@@ -46,6 +51,7 @@ class PurchaseOrderService(BaseService):
         operacao_fiscal: str,
         # order_date: datetime,
         was_created: bool = False,
+        tipo_associacao: TipoAssociacao = TipoAssociacao.CONVENCIONAL,
     ) -> PurchaseOrderModel:
         return await self.repo.create(
             purchase_order_data=purchase_order_data,
@@ -53,9 +59,34 @@ class PurchaseOrderService(BaseService):
             operacao_fiscal=operacao_fiscal,
             # order_date=order_date,
             was_created=was_created,
+            tipo_associacao=tipo_associacao,
         )
 
-    async def create_product(self, product: ProductRow) -> ProductCreate:
+    async def create_product(
+        self,
+        product: ProductRow,
+        *,
+        tipo_associacao: TipoAssociacao = TipoAssociacao.CONVENCIONAL,
+        estabelecimento: str | None = None,
+    ) -> ProductCreate:
+        """
+        Cria um artigo e, quando necessário, o associa ao estabelecimento.
+
+        Args:
+            product: Dados do artigo extraídos da NF-e.
+            tipo_associacao: Classificação do pedido que originou o artigo.
+            estabelecimento: Código ``STOFCY`` usado pelo ``YITF``.
+
+        Returns:
+            ProductCreate: Artigo com o ``ITMREF`` confirmado pelo X3.
+
+        Raises:
+            ValueError: Quando o X3 não retorna um ``ITMREF`` válido.
+            RuntimeError: Quando o ``YITF`` não confirma a associação.
+
+        Efeitos colaterais:
+            Envia ``YITM`` e, no fluxo de uso e consumo, ``YITF`` ao X3.
+        """
         logger.info(f"Criando produto {product.name}")
         normalized_unit = normalize_unit(
             product.unidade, context={"descricao": product.name}
@@ -67,7 +98,83 @@ class PurchaseOrderService(BaseService):
         )
 
         _product = get_itmref_from_soap(result.text, product.name)
-        return ProductCreate(**_product, quantity=product.quantity)
+        if not _product or not str(_product.get("code") or "").strip():
+            raise ValueError(
+                f"O X3 não retornou um ITMREF válido para o artigo {product.name}"
+            )
+
+        created_product = ProductCreate(**_product, quantity=product.quantity)
+        if tipo_associacao == TipoAssociacao.USO_CONSUMO:
+            await self.ensure_product_in_establishment(
+                itmref=created_product.code,
+                estabelecimento=estabelecimento,
+                product_description=created_product.name,
+            )
+        return created_product
+
+    async def ensure_product_in_establishment(
+        self,
+        *,
+        itmref: str,
+        estabelecimento: str | None,
+        product_description: str | None = None,
+    ) -> None:
+        """
+        Garante o cadastro do artigo no estabelecimento via ``YITF``.
+
+        Args:
+            itmref: Código do artigo no X3.
+            estabelecimento: Código do estabelecimento da NF-e.
+            product_description: Descrição usada nos logs operacionais.
+
+        Raises:
+            ValueError: Quando ``ITMREF`` ou ``STOFCY`` está vazio.
+            RuntimeError: Quando o X3 não confirma a gravação nem informa que o
+                artigo já está cadastrado no estabelecimento.
+
+        Efeitos colaterais:
+            Envia uma requisição SOAP ``YITF``.
+        """
+        item_code = str(itmref or "").strip()
+        site_code = str(estabelecimento or "").strip()
+        if not item_code:
+            raise ValueError("Não é permitido executar YITF sem ITMREF")
+        if not site_code:
+            raise ValueError("Não é permitido executar YITF sem STOFCY")
+
+        response = await send_yitf(
+            itmref=item_code,
+            stofcy=site_code,
+            x3_client=self.client,
+        )
+        result = parse_yitf_response(response.text)
+        if not result["success"]:
+            logger.error(
+                "YITF não confirmado | produto={!r} itmref={} stofcy={} "
+                "status={} mensagens={}".format(
+                    product_description,
+                    item_code,
+                    site_code,
+                    result["status"],
+                    result["messages"],
+                )
+            )
+            raise RuntimeError(
+                "O X3 não confirmou a associação do artigo "
+                f"{item_code} ao estabelecimento {site_code}: "
+                f"{result['messages']}"
+            )
+
+        logger.info(
+            "YITF confirmado | produto={!r} itmref={} stofcy={} "
+            "ja_cadastrado={} mensagens={}".format(
+                product_description,
+                item_code,
+                site_code,
+                result["already_registered"],
+                result["messages"],
+            )
+        )
 
     async def fetch_products(self, ncm: str) -> list[dict]:
         logger.info(f"Buscando produto {ncm}")

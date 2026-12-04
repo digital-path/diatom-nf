@@ -1315,25 +1315,48 @@ self.tolerancia_valor_total <= 0
 
 
 
+    def classificar_uso_consumo(self, itens) -> TipoAssociacao:
+        """
+        Classifica um pedido pelos CFOPs de suas linhas no Sage X3.
+
+        Args:
+            itens: Linhas normalizadas do pedido ou objetos ``MatchExtra``.
+
+        Returns:
+            TipoAssociacao: ``USO_CONSUMO`` quando qualquer CFOP da linha está
+            configurado como uso e consumo; caso contrário, ``CONVENCIONAL``.
+
+        Observações:
+            O CFOP dos itens da NF-e não é usado nesta decisão.
+        """
+        cfops_pedido = set()
+        for item in itens or []:
+            raw_cfop = (
+                item.get("cfop")
+                if isinstance(item, dict)
+                else getattr(item, "codigo_fiscal", None)
+            )
+            cfop = re.sub(r"\s+", "", str(raw_cfop or ""))
+            if cfop:
+                cfops_pedido.add(cfop)
+
+        if (
+            cfops_pedido
+            and self.consumption_cfops
+            and cfops_pedido.intersection(self.consumption_cfops)
+        ):
+            return TipoAssociacao.USO_CONSUMO
+        return TipoAssociacao.CONVENCIONAL
+
+
+
     def _pedido_usa_consumo(self, pedido: dict) -> bool:
 
-        if not self.consumption_cfops or not pedido.get("itens"):
+        return self.classificar_uso_consumo(pedido.get("itens")) == (
 
-            return False
+            TipoAssociacao.USO_CONSUMO
 
-
-
-        cfops_pedido = {
-
-            item.get("cfop")
-
-            for item in pedido["itens"]
-
-            if item.get("cfop")
-
-        }
-
-        return bool(cfops_pedido.intersection(self.consumption_cfops))
+        )
 
 
 

@@ -109,19 +109,7 @@ toggleOrderItems(orderSelectionState.currentOrders[0], 0, toggleButton);
 assert.equal(renderedDetails, 2);
 assert.equal(loadedDetails, 0);
 
-let selectionModalOpened = false;
-showModal = function () {
-  selectionModalOpened = true;
-};
 const toggleButtonElement = {
-  getAttribute: function () {
-    return '0';
-  },
-  addEventListener: function (_, callback) {
-    this.callback = callback;
-  }
-};
-const selectButtonElement = {
   getAttribute: function () {
     return '0';
   },
@@ -134,7 +122,7 @@ const orderBody = {
   querySelectorAll: function (selector) {
     return selector === '.order-items-toggle-btn'
       ? [toggleButtonElement]
-      : [selectButtonElement];
+      : [];
   }
 };
 document.getElementById = function (id) {
@@ -143,11 +131,7 @@ document.getElementById = function (id) {
 
 renderPurchaseOrderRows(orderSelectionState.currentOrders);
 assert.match(orderBody.innerHTML, /Ver itens/);
-assert.match(orderBody.innerHTML, /Selecionar/);
+assert.doesNotMatch(orderBody.innerHTML, /Selecionar/);
 assert.match(orderBody.innerHTML, /order-details-row hidden/);
-
-selectButtonElement.callback();
-assert.equal(selectionModalOpened, true);
-assert.equal(pendingManualOrder.numero, 'PO001');
 
 console.log('validacao frontend: ok');

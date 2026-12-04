@@ -146,6 +146,7 @@ class OutBoxEventRepository:
     ) -> None:
         event.status = OutboxStatus.FAILED
         event.error_message = error
+        event.processed_at = default_utc_now()
         event.next_retry_at = next_retry_at
         # libera lock (senão fica preso em ENQUEUED/locked)
         event.locked_by = None
@@ -160,6 +161,7 @@ class OutBoxEventRepository:
     ) -> OutBoxEventModel:
         event.status = OutboxStatus.ABANDONED
         event.error_message = error
+        event.processed_at = default_utc_now()
         event.next_retry_at = None
         event.locked_by = None
         event.locked_at = None

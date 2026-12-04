@@ -9,10 +9,11 @@ let xmlsData = [];
 // ==========================================
 
 let currentPage = 1;
-const itemsPerPage = 10;
+let itemsPerPage = 10;
 let filteredData = [];
 let refreshTimer = null;
 let previousStatuses = {};
+let dashboardFilter = 'total';
 
 // ==========================================
 // FUNÇÕES UTILITÁRIAS
@@ -325,35 +326,54 @@ function renderTable() {
 // ==========================================
 
 function updateSummary() {
-  document.getElementById('totalXmls').textContent = filteredData.length;
-  document.getElementById('totalProcessing').textContent = filteredData.filter(
-    x => x.isActive || ['PRODUCT_CREATE', 'ORDER_SEARCHING', 'RECEPTION_PROCESSING', 'BILLING_PROCESSING'].includes(x.statusInterno)
-  ).length;
-  document.getElementById('totalDecision').textContent = filteredData.filter(
-    x => ['ORDER_SELECTION_PENDING', 'ORDER_NOT_FOUND', 'ORDER_READY'].includes(x.statusInterno)
-  ).length;
-  document.getElementById('totalError').textContent = filteredData.filter(
-    x => x.statusInterno === 'ERROR' || x.outboxStatus === 'ABANDONED' || x.outboxStatus === 'FAILED'
-  ).length;
-  document.getElementById('totalCompleted').textContent = filteredData.filter(
-    x => x.statusInterno === 'PROCESS_COMPLETED'
-  ).length;
+  document.getElementById('totalXmls').textContent = xmlsData.length;
+  document.getElementById('totalProcessing').textContent =
+    xmlsData.filter(x => getDashboardCategory(x) === 'processing').length;
+  document.getElementById('totalDecision').textContent =
+    xmlsData.filter(x => getDashboardCategory(x) === 'decision').length;
+  document.getElementById('totalError').textContent =
+    xmlsData.filter(x => getDashboardCategory(x) === 'error').length;
+  document.getElementById('totalCompleted').textContent =
+    xmlsData.filter(x => getDashboardCategory(x) === 'completed').length;
   document.getElementById('listCount').textContent = `${filteredData.length} registros`;
+  document.querySelectorAll('[data-dashboard-filter]').forEach(card => {
+    card.classList.toggle(
+      'active-filter',
+      card.getAttribute('data-dashboard-filter') === dashboardFilter
+    );
+  });
   renderBackgroundProcessing();
+}
+
+function getDashboardCategory(xml) {
+  if (xml.statusInterno === 'PROCESS_COMPLETED') return 'completed';
+  if (
+    xml.statusInterno === 'ERROR' ||
+    xml.outboxStatus === 'ABANDONED'
+  ) return 'error';
+  if (xml.isActive || xml.outboxStatus === 'FAILED') return 'processing';
+  if (
+    ['ORDER_SELECTION_PENDING', 'ORDER_NOT_FOUND', 'ORDER_READY'].includes(xml.statusInterno)
+  ) return 'decision';
+  return 'other';
 }
 
 function renderBackgroundProcessing() {
   const container = document.getElementById('backgroundList');
   if (!container) return;
   const active = xmlsData.filter(
-    xml => xml.isActive || ['PRODUCT_CREATE', 'ORDER_SEARCHING', 'RECEPTION_PROCESSING', 'BILLING_PROCESSING'].includes(xml.statusInterno)
+    xml => xml.isActive || xml.outboxStatus === 'FAILED'
   );
   if (!active.length) {
+    document.getElementById('backgroundSummary').textContent =
+      'Nenhuma nota em processamento automático no momento.';
     container.innerHTML =
       '<div class="background-empty"><i class="fas fa-check-circle"></i> ' +
       'Nenhuma operação ativa no momento.</div>';
     return;
   }
+  document.getElementById('backgroundSummary').textContent =
+    active.length + ' nota(s) em andamento. Clique em expandir para acompanhar.';
   container.innerHTML = active.map(xml =>
     '<article class="background-item" onclick="openXmlDetails(' + xml.id + ')">' +
     '<div class="background-item-main"><strong>NF ' + xml.numero + '</strong>' +
@@ -432,6 +452,8 @@ function applyFilters() {
   const sort = document.getElementById('filterSort').value;
 
   filteredData = xmlsData.filter(xml => {
+    const matchDashboard = dashboardFilter === 'total' ||
+      getDashboardCategory(xml) === dashboardFilter;
     // Filtro de busca
     const matchSearch = !search ||
       xml.numero.toLowerCase().includes(search) ||
@@ -465,7 +487,7 @@ function applyFilters() {
       }
     }
 
-    return matchSearch && matchStatus && matchPeriod;
+    return matchDashboard && matchSearch && matchStatus && matchPeriod;
   });
 
   // Ordenação
@@ -560,6 +582,8 @@ function applyFilters() {
   const sort = document.getElementById('filterSort').value;
 
   filteredData = xmlsData.filter(xml => {
+    const matchDashboard = dashboardFilter === 'total' ||
+      getDashboardCategory(xml) === dashboardFilter;
     const matchSearch = !search ||
       xml.numero.toLowerCase().includes(search) ||
       xml.chave.toLowerCase().includes(search) ||
@@ -589,7 +613,7 @@ function applyFilters() {
       }
     }
 
-    return matchSearch && matchStatus && matchPeriod;
+    return matchDashboard && matchSearch && matchStatus && matchPeriod;
   });
 
   filteredData.sort((a, b) => {
@@ -624,6 +648,32 @@ document.addEventListener('DOMContentLoaded', async function () {
   document.getElementById('filterStatus').addEventListener('change', applyFilters);
   document.getElementById('filterPeriod').addEventListener('change', applyFilters);
   document.getElementById('filterSort').addEventListener('change', applyFilters);
+  document.getElementById('pageSizeSelect').addEventListener('change', function () {
+    itemsPerPage = Number(this.value);
+    currentPage = 1;
+    renderTable();
+    renderPagination();
+  });
+  document.querySelectorAll('[data-dashboard-filter]').forEach(card => {
+    const selectFilter = function () {
+      const selected = card.getAttribute('data-dashboard-filter');
+      dashboardFilter = dashboardFilter === selected ? 'total' : selected;
+      currentPage = 1;
+      applyFilters();
+    };
+    card.addEventListener('click', selectFilter);
+    card.addEventListener('keydown', function (event) {
+      if (event.key === 'Enter' || event.key === ' ') selectFilter();
+    });
+  });
+  document.getElementById('backgroundToggle').addEventListener('click', function () {
+    const section = document.getElementById('backgroundProcessing');
+    const collapsed = section.classList.toggle('collapsed');
+    this.querySelector('span').textContent = collapsed ? 'Expandir' : 'Minimizar';
+    this.querySelector('i').className = collapsed
+      ? 'fas fa-chevron-down'
+      : 'fas fa-chevron-up';
+  });
 
   document.getElementById('btnPrevPage').addEventListener('click', function () {
     if (currentPage > 1) {

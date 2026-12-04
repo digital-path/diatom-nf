@@ -1,5 +1,6 @@
 from decimal import ROUND_HALF_UP, Decimal
 
+from app.core.enums.pedido import TipoAssociacao
 from app.workers.schemas.app import ProductCreate, ProductRow
 
 from app.modules.purchase_order.service import PurchaseOrderService
@@ -58,7 +59,11 @@ async def fetch_products(
 
 
 async def create_product(
-    item: XMLImportItems, purchase_order_service: PurchaseOrderService
+    item: XMLImportItems,
+    purchase_order_service: PurchaseOrderService,
+    *,
+    tipo_associacao: TipoAssociacao = TipoAssociacao.CONVENCIONAL,
+    estabelecimento: str | None = None,
 ) -> ProductCreate | None:
     """
     Cria no X3 o produto ausente informado pela nota.
@@ -83,7 +88,11 @@ async def create_product(
         ncm=item.product_code,
     )
     try:
-        return await purchase_order_service.create_product(product_row)
+        return await purchase_order_service.create_product(
+            product_row,
+            tipo_associacao=tipo_associacao,
+            estabelecimento=estabelecimento,
+        )
 
     except Exception as e:
         logger.error(f"Erro ao criar produto: {e}")
@@ -130,6 +139,8 @@ async def process_item(
     extra: MatchExtra = None,
     linha: int = None,
     save: bool = True,
+    tipo_associacao: TipoAssociacao = TipoAssociacao.CONVENCIONAL,
+    estabelecimento: str | None = None,
 ) -> ItemMatchResult:
     """
     Garante o produto no X3 e persiste a associação de um item da nota.
@@ -141,6 +152,8 @@ async def process_item(
         extra: Dados fiscais auxiliares.
         linha: Linha provisória usada em atualização de pedido.
         save: Mantido por compatibilidade; o fluxo atual sempre persiste.
+        tipo_associacao: Classificação persistida do pedido em processamento.
+        estabelecimento: Código ``STOFCY`` usado no ``YITF``.
 
     Returns:
         ItemMatchResult: Registro persistido da associação.
@@ -155,9 +168,29 @@ async def process_item(
     """
     async with limiter:
         try:
+            logger.info(
+                "Preparando artigo | nota={} descricao={!r} "
+                "tipo_associacao={} estabelecimento={}".format(
+                    getattr(item, "xml_import_id", None),
+                    item.product_description,
+                    tipo_associacao.value,
+                    estabelecimento,
+                )
+            )
             product = await fetch_products(item, purchase_order_service)
             if not product:
-                product = await create_product(item, purchase_order_service)
+                product = await create_product(
+                    item,
+                    purchase_order_service,
+                    tipo_associacao=tipo_associacao,
+                    estabelecimento=estabelecimento,
+                )
+            elif tipo_associacao == TipoAssociacao.USO_CONSUMO:
+                await purchase_order_service.ensure_product_in_establishment(
+                    itmref=product.code,
+                    estabelecimento=estabelecimento,
+                    product_description=product.name,
+                )
             extra = mount_match_extra(
                 product=product, item=item, linha=linha, extra=extra
             )

@@ -23,6 +23,7 @@ from app.modules.purchase_order.service import PurchaseOrderService
 from app.modules.reception.integrations.x3.parser import extrair_messages_x3
 from app.modules.reception.service import ReceptionService
 from app.modules.xml_import.exceptions.exceptions import (
+    DefinitiveIntegrationException,
     ModificationAnotherCursorException,
 )
 from app.modules.xml_import.integrations.x3.http.query import (
@@ -112,6 +113,40 @@ def _expanded_order_line(line: int | None) -> int | None:
     return int(line) * 1000 if int(line) < 1000 else int(line)
 
 
+def _is_duplicate_invoice_key_error(errors: list[dict[str, str]]) -> bool:
+    """Identifica a falha funcional de chave de NF-e já cadastrada."""
+    return any(
+        "chave de acesso" in error.get("message", "").lower()
+        and (
+            "já cadastrada" in error.get("message", "").lower()
+            or "ja cadastrada" in error.get("message", "").lower()
+        )
+        for error in errors
+    )
+
+
+async def _reconcile_duplicate_reception(
+    *,
+    tracking_model,
+    order: str,
+    reception_service,
+):
+    """Confirma se uma recepção existente pertence à NF-e e ao pedido."""
+    by_key = await reception_service.get_by_invoice_key(
+        tracking_model.xml_import.chave_nfe
+    )
+    by_order = await reception_service.get_by_pohnum(pohnum=order)
+    if (
+        by_key
+        and by_order
+        and by_key.pthnum == by_order.pthnum
+        and by_key.chave_nfe == tracking_model.xml_import.chave_nfe
+        and by_key.numero_nfe == tracking_model.xml_import.numero_nfe
+    ):
+        return by_order
+    return None
+
+
 async def _validate_purchase_order(
     *,
     event: OutboxContext,
@@ -191,11 +226,22 @@ async def _validate_purchase_order(
 
     tracking_model.status = FiscalDocumentStatus.ORDER_FOUND
     xml_import_model.status = XMLStatus.VALIDADO
+    classify_association = getattr(matcher, "classificar_uso_consumo", None)
+    tipo_associacao = (
+        classify_association(ordered_results)
+        if callable(classify_association)
+        else TipoAssociacao.CONVENCIONAL
+    )
     await purchase_order_service.save_purchase_order(
         purchase_order_data=order,
         tracking_id=tracking_model.id,
         was_created=False,
         operacao_fiscal=operacao_fiscal,
+        tipo_associacao=tipo_associacao,
+    )
+    logger.info(
+        f"Pedido {order} classificado como {tipo_associacao.value} "
+        f"pelos CFOPs das linhas do X3"
     )
 
     match_found = False
@@ -364,6 +410,9 @@ async def find_purchase_order(event: OutboxContext) -> None:
             tracking_id=tracking_model.id,
             was_created=False,
             operacao_fiscal=operacao_fiscal,
+            tipo_associacao=resultado.get(
+                "modo_associacao", TipoAssociacao.CONVENCIONAL
+            ),
         )
 
         send_reception_event = OutboxEventCreate(
@@ -571,11 +620,22 @@ async def receipt_created(event: OutboxContext) -> None:
     for _ in range(50):
         reception = await reception_service.get_by_pohnum(pohnum=order)
         if reception:
-            logger.success("Recepção encontrada")
-            await reception_service.create_reception(
-                tracking_id=event.tracking_model.id, reception_code=reception.pthnum
+            reception_for_invoice = await reception_service.get_by_invoice_key(
+                tracking_model.xml_import.chave_nfe
             )
-            break
+            if (
+                reception_for_invoice
+                and reception_for_invoice.pthnum == reception.pthnum
+                and reception_for_invoice.chave_nfe
+                == tracking_model.xml_import.chave_nfe
+            ):
+                logger.success("Recepção correspondente encontrada")
+                await reception_service.create_reception(
+                    tracking_id=event.tracking_model.id,
+                    reception_code=reception.pthnum,
+                )
+                break
+            reception = None
 
         logger.info("Criando o objeto xml")
         xml_object = build_ypth_from_purchase_orders(
@@ -595,12 +655,42 @@ async def receipt_created(event: OutboxContext) -> None:
         if not pthnum:
             erros = extrair_messages_x3(x3_response.text)
             logger.error(f"Erro ao criar a Recepção: {erros}")
+            duplicate_key_error = _is_duplicate_invoice_key_error(erros)
+            if duplicate_key_error:
+                by_order = await _reconcile_duplicate_reception(
+                    tracking_model=tracking_model,
+                    order=order,
+                    reception_service=reception_service,
+                )
+                if by_order:
+                    logger.warning(
+                        f"Recepção {by_order.pthnum} já existente reconciliada "
+                        f"para a nota {tracking_model.id}"
+                    )
+                    await reception_service.create_reception(
+                        tracking_id=tracking_model.id,
+                        reception_code=by_order.pthnum,
+                    )
+                    reception = by_order
+                    break
+
+                raise DefinitiveIntegrationException(
+                    "Não foi possível concluir a recepção no Sage X3. "
+                    "O Sage X3 informou que a chave de acesso desta NF-e já "
+                    "está cadastrada. A operação não pôde ser concluída "
+                    "automaticamente. Entre em contato com o suporte da OTTech, "
+                    f"informando a nota {tracking_model.xml_import.numero_nfe} "
+                    f"e a chave {tracking_model.xml_import.chave_nfe}."
+                )
             continua = False
             for erro in erros:
                 if "Modificação" in erro["message"]:
                     continua = True
             if not continua:
-                raise Exception(f"Erro ao criar a Recepção: {erros}")
+                raise DefinitiveIntegrationException(
+                    f"Não foi possível concluir a recepção no Sage X3. "
+                    f"Mensagem do ERP: {erros}"
+                )
             await sleep(5)
             continue
         row_update = await xml_import_service.update_lines(
@@ -660,6 +750,7 @@ async def create_product(event: OutboxContext) -> None:
 
     xml_import_model = await xml_import_service.find_by_tracking_id(evento.tracking_id)
     items = xml_import_model.items
+    tracking_model = event.tracking_model
     produtos = []
 
     operacao_fiscal = "133" if xml_import_model.same_uf else "192"
@@ -673,9 +764,21 @@ async def create_product(event: OutboxContext) -> None:
         origem_icms=None,
         codigo_tributario_ipi=None,
     )
+    tipo_associacao = getattr(
+        getattr(tracking_model, "purchase_order", None),
+        "tipo_associacao",
+        TipoAssociacao.CONVENCIONAL,
+    )
 
     tasks = [
-        process_item(item, purchase_order_service, match_result_service, extra=extra)
+        process_item(
+            item,
+            purchase_order_service,
+            match_result_service,
+            extra=extra,
+            tipo_associacao=tipo_associacao,
+            estabelecimento=getattr(xml_import_model, "estabelecimento", None),
+        )
         for item in items
     ]
 
@@ -1042,6 +1145,21 @@ async def update_order(event: OutboxContext) -> None:
         )
 
     items = xml_import_model.items
+    classify_association = getattr(matcher, "classificar_uso_consumo", None)
+    tipo_associacao = (
+        classify_association(current_items)
+        if callable(classify_association)
+        else getattr(
+            purchase_order,
+            "tipo_associacao",
+            TipoAssociacao.CONVENCIONAL,
+        )
+    )
+    purchase_order.tipo_associacao = tipo_associacao
+    logger.info(
+        f"Pedido {order} classificado como {tipo_associacao.value} "
+        f"antes da preparação dos artigos"
+    )
     tasks = [
         process_item(
             item,
@@ -1049,6 +1167,8 @@ async def update_order(event: OutboxContext) -> None:
             match_result_service,
             extra=MatchExtra(codigo_fiscal=item.codigo_cfop),
             linha=i,
+            tipo_associacao=tipo_associacao,
+            estabelecimento=getattr(xml_import_model, "estabelecimento", None),
         )
         for i, item in enumerate(items, start=1)
     ]

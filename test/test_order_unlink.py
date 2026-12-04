@@ -320,10 +320,19 @@ async def test_manual_selection_remains_allowed_after_unlink(monkeypatch):
             MatchExtra(
                 nome="PEDIDO CORRETO",
                 quantidade=Decimal(1),
-                valor_unitario=Decimal(499.24),
-                linha=1000,
-                item_referencia="P1",
+                valor_unitario=Decimal(value),
+                linha=line,
+                item_referencia=f"P{index}",
                 codigo_fornecedor="BR00001344",
+            )
+            for index, (line, value) in enumerate(
+                [
+                    (1000, "10.00"),
+                    (2000, "20.00"),
+                    (3000, "30.00"),
+                    (4000, "40.00"),
+                ],
+                start=1,
             )
         ]
 
@@ -335,6 +344,23 @@ async def test_manual_selection_remains_allowed_after_unlink(monkeypatch):
         order_summary,
     )
     monkeypatch.setattr(xml_api, "get_order_by_order_number", order_items)
+    class CompleteManualAssociations:
+        def __init__(self, session):
+            pass
+
+        async def list_by_xml_import(self, xml_import_id):
+            return [
+                SimpleNamespace(linha=1000),
+                SimpleNamespace(linha=2000),
+                SimpleNamespace(linha=3000),
+                SimpleNamespace(linha=4000),
+            ]
+
+    monkeypatch.setattr(
+        xml_api,
+        "MatchResultService",
+        CompleteManualAssociations,
+    )
     monkeypatch.setattr(
         "app.modules.purchase_order.service.PurchaseOrderService",
         FakePurchaseOrderService,

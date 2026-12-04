@@ -292,6 +292,27 @@ body {
   font-size: 0.78rem;
 }
 
+.background-header-actions {
+  align-items: center;
+  display: flex;
+  gap: 14px;
+}
+
+.background-toggle {
+  align-items: center;
+  background: #fff;
+  border: 1px solid var(--app-border, #dfe7f1);
+  color: var(--app-navy, #0b1f3a);
+  cursor: pointer;
+  display: inline-flex;
+  gap: 7px;
+  padding: 8px 11px;
+}
+
+.background-processing.collapsed .background-list {
+  display: none;
+}
+
 .background-list {
   display: grid;
   gap: 10px;
@@ -344,6 +365,36 @@ body {
 
 tr.status-changed {
   animation: rowHighlight 2.2s ease;
+}
+
+.summary-card[data-dashboard-filter] {
+  cursor: pointer;
+}
+
+.summary-card.active-filter {
+  box-shadow: 0 0 0 2px var(--app-blue, #2563eb) inset;
+  transform: translateY(-1px);
+}
+
+.list-header-meta {
+  align-items: center;
+  display: flex;
+  gap: 16px;
+}
+
+.page-size-control {
+  align-items: center;
+  color: var(--app-muted, #667085);
+  display: flex;
+  font-size: 0.78rem;
+  gap: 7px;
+}
+
+.page-size-control select {
+  background: #fff;
+  border: 1px solid var(--app-border, #dfe7f1);
+  color: var(--app-text, #172033);
+  padding: 7px 9px;
 }
 
 @keyframes rowHighlight {

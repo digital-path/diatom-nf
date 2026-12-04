@@ -2,6 +2,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.enums.pedido import TipoAssociacao
 from app.modules.purchase_order.model import PurchaseOrderModel
 from app.modules.purchase_order.schemas.x3 import ERPItemSchema
 from app.modules.xml_import.model import ItemMatchResult, XMLImportItems
@@ -20,6 +21,7 @@ class PurchaseOrderRepository(BaseRepository[PurchaseOrderModel]):
         operacao_fiscal: str,
         # order_date: datetime,
         was_created: bool = False,
+        tipo_associacao: TipoAssociacao = TipoAssociacao.CONVENCIONAL,
     ) -> PurchaseOrderModel | None:
 
         stmt = insert(PurchaseOrderModel).values(
@@ -27,6 +29,7 @@ class PurchaseOrderRepository(BaseRepository[PurchaseOrderModel]):
             order=purchase_order_data,
             operacao_fiscal=operacao_fiscal,
             was_created=was_created,
+            tipo_associacao=tipo_associacao,
         )
 
         stmt = stmt.on_conflict_do_update(
@@ -35,6 +38,7 @@ class PurchaseOrderRepository(BaseRepository[PurchaseOrderModel]):
                 "order": purchase_order_data,
                 "operacao_fiscal": operacao_fiscal,
                 "was_created": was_created,
+                "tipo_associacao": tipo_associacao,
             },
         )
 

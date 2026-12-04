@@ -1151,6 +1151,7 @@ async def test_manual_selection_enqueues_validation_after_supplier_check(
         fromlist=["PurchaseOrderService"],
     )
     tracking = make_tracking()
+    tracking.xml_import.items = [SimpleNamespace(id=1)]
     created_events = []
     saved_orders = []
 
@@ -1173,6 +1174,14 @@ async def test_manual_selection_enqueues_validation_after_supplier_check(
             saved_orders.append(kwargs)
 
     monkeypatch.setattr(api, "OutBoxService", CapturingOutboxService)
+    class CompleteManualAssociations:
+        def __init__(self, session):
+            pass
+
+        async def list_by_xml_import(self, xml_import_id):
+            return [SimpleNamespace(linha=1000)]
+
+    monkeypatch.setattr(api, "MatchResultService", CompleteManualAssociations)
     monkeypatch.setattr(
         purchase_order_service_module,
         "PurchaseOrderService",
@@ -1214,6 +1223,58 @@ async def test_manual_selection_enqueues_validation_after_supplier_check(
     assert len(created_events) == 1
     assert created_events[0].event_type == "validate_selected_purchase_order"
     assert created_events[0].payload.purchase_order == "PO001"
+
+
+@pytest.mark.anyio
+async def test_manual_selection_rejects_missing_item_associations(monkeypatch):
+    api = __import__("app.modules.xml_import.api", fromlist=["*"])
+    tracking = make_tracking()
+    tracking.xml_import.items = [SimpleNamespace(id=1)]
+
+    monkeypatch.setattr(
+        api, "TrackingService", lambda session, client: FakeTrackingService(tracking)
+    )
+    monkeypatch.setattr(api, "OutBoxService", FakeOutboxService)
+
+    async def correct_summary(cnpj, order_number, client):
+        return make_order(order_number)
+
+    async def order_items(order_number, client):
+        return [
+            MatchExtra(
+                nome="PARAFUSO",
+                quantidade=10,
+                valor_unitario=10,
+                linha=1000,
+                item_referencia="P1",
+                codigo_fornecedor="FOR001",
+            )
+        ]
+
+    class IncompleteAssociations:
+        def __init__(self, session):
+            pass
+
+        async def list_by_xml_import(self, xml_import_id):
+            return []
+
+    monkeypatch.setattr(api, "MatchResultService", IncompleteAssociations)
+    monkeypatch.setattr(api, "get_order_summary_for_supplier", correct_summary)
+    monkeypatch.setattr(api, "get_order_by_order_number", order_items)
+
+    with pytest.raises(HTTPException) as exc:
+        await api.execute_action(
+            request=ActionRequest(
+                action=TipoAcao.SEARCH_MANUAL,
+                xmlId=10,
+                numeroPedido="PO001",
+            ),
+            session=FakeSession(),
+            x3_client=None,
+        )
+
+    assert exc.value.status_code == 422
+    assert "Associe e salve todos os itens" in exc.value.detail
 
 
 def test_page_size_above_limit_is_rejected_by_api(monkeypatch):

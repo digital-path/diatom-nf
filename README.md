@@ -4,6 +4,10 @@ Sistema para recebimento, leitura, validação e processamento de XMLs de NF-e c
 
 O projeto recebe XMLs de nota fiscal, extrai os dados fiscais, consulta/cadastra fornecedor no X3, tenta localizar o pedido de compra correspondente, valida divergências de valor e quantidade, cria produtos ou pedidos quando necessário, cria recepção, cria faturamento e expõe telas para acompanhamento do processo.
 
+Para o mapa completo de arquivos, funções, eventos Outbox, integrações com o
+Sage X3 e recepção/faturamento, consulte
+[`docs/FLUXO_COMPLETO.md`](docs/FLUXO_COMPLETO.md).
+
 ## Principais recursos
 
 - Upload de XMLs de NF-e modelo 55.
@@ -80,7 +84,8 @@ Os eventos assíncronos ficam em `outbox_events` e são processados pelos worker
 Eventos principais:
 
 - `find_purchase_order`: procura pedido de compra no X3 e valida os itens da NF.
-- `update_order`: atualiza pedido existente quando o pedido possui item genérico.
+- `update_order`: substitui toda a composição de um pedido existente pela ação
+  manual `UPDATE_ALL_ITEMS`.
 - `create_product`: cria produtos no X3 quando não existe pedido compatível.
 - `order_created`: cria pedido de compra no X3.
 - `receipt_created`: cria ou localiza a recepção no X3.

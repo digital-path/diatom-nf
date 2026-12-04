@@ -35,3 +35,11 @@ class ModificationAnotherCursorException(AppException):
 
     def __init__(self, message):
         self.message = message
+
+
+class DefinitiveIntegrationException(AppException):
+    """Falha de negócio do ERP que não deve ser repetida automaticamente."""
+
+    def __init__(self, message: str):
+        self.message = message
+        super().__init__(message)

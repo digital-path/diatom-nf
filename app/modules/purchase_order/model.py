@@ -1,9 +1,10 @@
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import DateTime, ForeignKey, func
+from sqlalchemy import DateTime, Enum as SAEnum, ForeignKey, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from app.core.enums.pedido import TipoAssociacao
 from app.db.base import Base
 
 if TYPE_CHECKING:
@@ -36,6 +37,14 @@ class PurchaseOrderModel(Base):
         default=False,
         comment="Indica se o pedido de compra foi criado no X3",
         doc="Indica se o pedido de compra foi criado no X3",
+    )
+
+    tipo_associacao: Mapped[TipoAssociacao] = mapped_column(
+        SAEnum(TipoAssociacao, native_enum=False),
+        nullable=False,
+        default=TipoAssociacao.CONVENCIONAL,
+        server_default=TipoAssociacao.CONVENCIONAL.name,
+        comment="Classificação do pedido por CFOP: convencional ou uso e consumo",
     )
 
     # order_date: Mapped[datetime] = mapped_column(

@@ -149,3 +149,46 @@ def product_to_x3_param_xml(product_name: ProductX3Schema, tipo_produto: str) ->
         data_xml=xml_paramns,
         public_name="YITM",
     )
+
+
+def build_yitf_object_xml(*, itmref: str, stofcy: str) -> str:
+    """
+    Monta o ``objectXml`` que associa um artigo ao estabelecimento no X3.
+
+    Args:
+        itmref: Código do artigo retornado pela consulta/YITM.
+        stofcy: Código do estabelecimento da NF-e.
+
+    Returns:
+        str: XML ``PARAM`` aceito pela representação ``YITF``.
+
+    Raises:
+        ValueError: Quando o artigo ou o estabelecimento está vazio.
+    """
+    item_code = str(itmref or "").strip()
+    site_code = str(stofcy or "").strip()
+    if not item_code:
+        raise ValueError("YITF exige um ITMREF válido")
+    if not site_code:
+        raise ValueError("YITF exige um STOFCY válido")
+
+    param = Element("PARAM")
+    SubElement(param, "FLD", NAME="ITMREF").text = item_code
+    SubElement(param, "FLD", NAME="STOFCY").text = site_code
+
+    return tostring(param, encoding="utf-8", xml_declaration=False).decode()
+
+
+def product_to_yitf_param_xml(*, itmref: str, stofcy: str) -> str:
+    """
+    Monta o envelope SOAP da associação de artigo ao estabelecimento.
+
+    Args:
+        itmref: Código do artigo no X3.
+        stofcy: Código do estabelecimento no X3.
+
+    Returns:
+        str: Envelope completo para a representação ``YITF``.
+    """
+    object_xml = build_yitf_object_xml(itmref=itmref, stofcy=stofcy)
+    return create_xml_envelope(data_xml=object_xml, public_name="YITF")

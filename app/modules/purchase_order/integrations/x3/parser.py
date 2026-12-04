@@ -14,6 +14,16 @@ def extract_last_number_from_message(root: ET.Element) -> str | None:
     return None
 
 
+def _extract_soap_status(root: ET.Element) -> str | None:
+    """Extrai o status funcional da resposta SOAP do X3."""
+    status_element = root.find(".//{*}saveReturn/{*}status")
+    if status_element is None:
+        status_element = root.find(".//{*}status")
+    if status_element is None:
+        return None
+    return (status_element.text or "").strip() or None
+
+
 def get_itmref_from_soap(xml: str, product_name: str) -> SearchResultDict | None:
     """Pega o item quando o produto é criado.
 
@@ -27,6 +37,10 @@ def get_itmref_from_soap(xml: str, product_name: str) -> SearchResultDict | None
     cod: str = None
     try:
         root = ET.fromstring(xml)
+        status = _extract_soap_status(root)
+        if status is not None and status != "1":
+            return None
+
         result_xml_el = root.find(".//{*}resultXml")
         if result_xml_el is None or not result_xml_el.text:
             artigo = extract_last_number_from_message(root)
@@ -37,14 +51,101 @@ def get_itmref_from_soap(xml: str, product_name: str) -> SearchResultDict | None
         inner_root = ET.fromstring(result_xml_el.text)
         for fld in inner_root.findall(".//FLD"):
             if fld.attrib.get("NAME") == "ITMREF":
-                cod = fld.text
+                cod = (fld.text or "").strip()
             if fld.attrib.get("NAME") == "DES1AXX":
-                name = fld.text
+                name = (fld.text or "").strip()
 
         return {"name": name, "code": cod, "precision": 100} if name and cod else None
 
     except ET.ParseError:
         return None
+
+
+def parse_yitf_response(xml: str) -> dict:
+    """
+    Interpreta a resposta SOAP do ``YITF``.
+
+    O X3 retorna ``status=1`` quando a gravação foi concluída. A resposta de
+    artigo já associado ao mesmo estabelecimento é aceita somente quando a
+    mensagem cita explicitamente que o cadastro já existe.
+
+    Args:
+        xml: Resposta SOAP completa.
+
+    Returns:
+        dict: ``success``, ``already_registered``, ``status`` e ``messages``.
+
+    Observações:
+        Qualquer resposta sem sucesso explícito resulta em ``success=False``.
+        Isso permite que o chamador interrompa o processamento e tente novamente.
+    """
+    try:
+        root = ET.fromstring(xml)
+    except ET.ParseError:
+        return {
+            "success": False,
+            "already_registered": False,
+            "status": None,
+            "messages": ["Resposta SOAP do YITF inválida"],
+        }
+
+    status = _extract_soap_status(root)
+    messages = [
+        (message.text or "").strip()
+        for message in root.findall(".//{*}message")
+        if (message.text or "").strip()
+    ]
+    already_registered = _is_already_registered_message(messages)
+
+    return {
+        "success": status == "1" or already_registered,
+        "already_registered": already_registered,
+        "status": status,
+        "messages": messages,
+    }
+
+
+def _is_already_registered_message(messages: list[str]) -> bool:
+    """
+    Reconhece mensagens inequívocas de artigo já cadastrado no estabelecimento.
+
+    Args:
+        messages: Mensagens funcionais retornadas pelo X3.
+
+    Returns:
+        bool: ``True`` somente quando a mesma mensagem contém a indicação de
+        existência e de estabelecimento/local.
+    """
+    existence_markers = (
+        "ja cadastrad",
+        "já cadastrad",
+        "ja esta cadastrad",
+        "já está cadastrad",
+        "ja associad",
+        "já associad",
+        "ja existe",
+        "já existe",
+        "already exists",
+        "already registered",
+    )
+    location_markers = (
+        "estabelecimento",
+        "deposito",
+        "depósito",
+        "armazem",
+        "armazém",
+        "site",
+        "local",
+        "loja",
+    )
+
+    for message in messages:
+        normalized = message.lower()
+        if any(marker in normalized for marker in existence_markers) and any(
+            marker in normalized for marker in location_markers
+        ):
+            return True
+    return False
 
 
 def parse_products_response(data: dict) -> list[dict]:

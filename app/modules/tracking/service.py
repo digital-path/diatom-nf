@@ -285,7 +285,7 @@ def build_tracking_timeline(
         )
         first_started = min(event.created_at for event in related)
         last_finished = max(
-            (event.processed_at for event in finished if event.processed_at),
+            (event.processed_at for event in related if event.processed_at),
             default=None,
         )
         duration_ms = (
