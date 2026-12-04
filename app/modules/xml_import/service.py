@@ -2247,6 +2247,12 @@ self.tolerancia_valor_total <= 0
         pois o X3 pode retornar uma descrição genérica e não informar unidade.
         A associação também precisa estar livre de ambiguidades ou conflitos.
         """
+        if candidato.get("modo_associacao") == TipoAssociacao.USO_CONSUMO:
+            return (
+                candidato.get("fornecedor_compativel", False)
+                and candidato.get("score") == Decimal(1)
+                and candidato.get("score_valor") == Decimal(1)
+            )
         return (
             candidato.get("score_valor") == Decimal(1)
             and candidato.get("score_preco") == Decimal(1)
@@ -2802,17 +2808,6 @@ self.tolerancia_valor_total <= 0
             margem_baixa_com_pedidos_equivalentes = (
                 melhor_tem_evidencia_exata and concorrentes_sao_equivalentes
             )
-
-            if (
-                melhor["modo_associacao"] == TipoAssociacao.USO_CONSUMO
-                and concorrentes_fortes
-            ):
-                return {
-                    **base_resultado,
-                    "tipo": TipoPedido.DUVIDA,
-                    "motivo": "USO_CONSUMO_FINANCEIRO_AMBIGUO",
-                    "modo_associacao": TipoAssociacao.USO_CONSUMO,
-                }
 
             melhor_tem_evidencia_forte = self._tem_evidencia_forte(melhor)
             if (

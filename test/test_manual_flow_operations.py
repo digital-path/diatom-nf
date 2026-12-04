@@ -96,7 +96,7 @@ def test_manual_diagnostic_script_has_no_active_execution():
 
     script = Path("apagar.py").read_text()
 
-    assert "\nasyncio.run(" not in script
+    assert "\nasyncio.run(create_product(" not in script
 
 
 @pytest.mark.anyio

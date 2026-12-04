@@ -155,6 +155,11 @@ O campo `XMLImportItems.product_code` contém o NCM extraído neste código atua
 Ele é usado para consultar `ITMMASTER` por `XQNCMCOD`; não é o código interno do
 item no X3.
 
+`ItemMatchResult.status` é obrigatório no banco. Vínculos provisórios criados
+antes do YITF recebem explicitamente `ERPStatus.SEM_DIVERGENCIA`; atualizações
+com `MatchExtra.status=None` preservam o status existente em vez de gravá-lo
+como nulo.
+
 ### 4.3 Tracking e status
 
 `TrackingService.create()` gera um código por meio de
@@ -283,8 +288,11 @@ Regras:
    `1 - |diferença| / maior(total_nota, total_pedido)`;
 7. descrição, código, quantidade e quantidade de linhas não são exigidos.
 
-Dois pedidos de uso e consumo com o mesmo total e sem critério seguro de
-desempate retornam `USO_CONSUMO_FINANCEIRO_AMBIGUO` e exigem seleção manual.
+Quando dois ou mais pedidos de uso e consumo possuem exatamente 100% de
+compatibilidade financeira, eles são considerados objetivamente equivalentes.
+Não há margem mínima nem seleção manual nesse cenário: o primeiro colocado no
+ranking determinístico existente é selecionado e o processamento continua.
+O ranking ordena por score e, em caso de empate, pelo número do pedido.
 
 ### 5.2 Pedido único encontrado
 
@@ -1119,7 +1127,7 @@ Outros testes relevantes:
 - `test/test_purchase_order_selection.py`: margem com evidência forte,
   concorrente fraco, ambiguidade real e ranking global.
 - `test/test_consumption_cfops.py`: regra financeira, totais iguais/diferentes,
-  ambiguidade e encaminhamento para `update_order`.
+  empate de 100% e encaminhamento para `update_order`.
 
 Comandos úteis:
 

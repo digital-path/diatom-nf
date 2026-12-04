@@ -901,6 +901,7 @@ async def list_purchase_orders(
         key=lambda item: (
             item.compatibility_score is not None,
             item.compatibility_score or Decimal(0),
+            item.numero or "",
         ),
         reverse=True,
     )

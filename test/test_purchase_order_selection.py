@@ -1543,6 +1543,81 @@ async def test_order_candidates_are_ranked_globally_before_pagination(monkeypatc
     assert response.has_more is True
 
 
+@pytest.mark.anyio
+async def test_consumption_financial_tie_marks_first_ranked_as_best(monkeypatch):
+    api = __import__("app.modules.xml_import.api", fromlist=["*"])
+    tracking = make_tracking()
+    tracking.xml_import.items = [object()]
+    first = make_order("PO002", valor=100)
+    second = make_order("PO001", valor=100)
+
+    monkeypatch.setattr(
+        api, "TrackingService", lambda session, client: FakeTrackingService(tracking)
+    )
+
+    class FakeSettingsService:
+        def __init__(self, session):
+            pass
+
+        async def get_consumption_cfops(self):
+            return ["1556"]
+
+    class FakeMatcher:
+        score_minimo = Decimal("0.90")
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def _normalizar_nf(self, xml):
+            return {}
+
+        async def _normalizar_pedido(self, order):
+            return {"raw": order, "itens": [{}]}
+
+        def _score_candidates(self, nf, candidates):
+            return [
+                {
+                    "raw": first,
+                    "score": Decimal(1),
+                    "score_valor": Decimal(1),
+                    "atribuicoes": [],
+                    "itens": [{}],
+                    "linhas_incompativeis": False,
+                    "modo_associacao": "uso_consumo",
+                },
+                {
+                    "raw": second,
+                    "score": Decimal(1),
+                    "score_valor": Decimal(1),
+                    "atribuicoes": [],
+                    "itens": [{}],
+                    "linhas_incompativeis": False,
+                    "modo_associacao": "uso_consumo",
+                },
+            ]
+
+    async def supplier_orders(**kwargs):
+        return [second, first]
+
+    monkeypatch.setattr(api, "ApplicationSettingsService", FakeSettingsService)
+    monkeypatch.setattr(api, "XMLMatcher", FakeMatcher)
+    monkeypatch.setattr(api, "get_order_by_cnpj_fornecedor", supplier_orders)
+
+    response = await api.list_purchase_orders(
+        xml_id=10,
+        page=1,
+        page_size=2,
+        cursor=None,
+        session=FakeSession(),
+        x3_client=None,
+    )
+
+    assert response.orders[0].numero == "PO002"
+    assert response.orders[0].is_best_match is True
+    assert response.orders[0].match_status == "compatible"
+    assert response.orders[0].modo_associacao == "uso_consumo"
+
+
 def test_purchase_order_items_endpoint_is_available_via_http(monkeypatch):
     api = __import__("app.modules.xml_import.api", fromlist=["*"])
     tracking = make_tracking()

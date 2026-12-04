@@ -377,7 +377,7 @@ async def test_consumption_rule_never_matches_another_supplier(monkeypatch):
 
 
 @pytest.mark.anyio
-async def test_same_financial_value_in_two_consumption_orders_requires_selection(
+async def test_same_financial_value_in_two_consumption_orders_selects_first_ranked(
     monkeypatch,
 ):
     matcher = XMLMatcher(client=None, consumption_cfops=["1556"])
@@ -390,8 +390,33 @@ async def test_same_financial_value_in_two_consumption_orders_requires_selection
 
     result = await matcher.match(make_xml(), orders)
 
-    assert result["tipo"] == TipoPedido.DUVIDA
-    assert result["motivo"] == "USO_CONSUMO_FINANCEIRO_AMBIGUO"
+    assert result["tipo"] == TipoPedido.UNICO
+    assert result["pedido"].pedido == "PO002"
+    assert result["modo_associacao"] == TipoAssociacao.USO_CONSUMO
+    assert result["confianca"] == Decimal(1)
+    assert result["margem"] == Decimal(0)
+
+
+@pytest.mark.anyio
+async def test_three_exact_consumption_orders_select_first_ranked(monkeypatch):
+    matcher = XMLMatcher(client=None, consumption_cfops=["1556"])
+    orders = [
+        make_order("PO001"),
+        make_order("PO002"),
+        make_order("PO003"),
+    ]
+
+    async def normalize(order):
+        return normalized_order_for_cfops(order, ["1556"])
+
+    monkeypatch.setattr(matcher, "_normalizar_pedido", normalize)
+
+    result = await matcher.match(make_xml(), orders)
+
+    assert result["tipo"] == TipoPedido.UNICO
+    assert result["pedido"].pedido == "PO003"
+    assert result["margem"] == Decimal(0)
+    assert result.get("motivo") != "USO_CONSUMO_FINANCEIRO_AMBIGUO"
 
 
 def test_consumption_diagnostic_uses_order_cfops(monkeypatch):

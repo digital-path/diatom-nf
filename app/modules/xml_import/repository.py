@@ -4,6 +4,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.orm import selectinload
 
 from app.core.enums.pedido import YitfStatus
+from app.core.enums.xml_import_status import ERPStatus
 from app.modules.purchase_order.model import PurchaseOrderModel
 from app.modules.xml_import.exceptions.exceptions import XmlAlreadyExistsException
 from app.modules.xml_import.model import (
@@ -35,9 +36,10 @@ def parser_linha_value(linha: str) -> int:
     """
     if not linha:
         return None
-    if int(linha) > 999:
-        return int(linha / 1000)
-    return int(linha)
+    parsed = int(linha)
+    if parsed > 999:
+        return int(parsed / 1000)
+    return parsed
 
 
 if TYPE_CHECKING:
@@ -286,10 +288,15 @@ class MatchResultRepository(BaseRepository[ItemMatchResult]):
             }
         )
         values.pop("yitf_status", None)
+        requested_status = values.pop("status", None)
 
         if item_match_result:
             for key, value in values.items():
                 setattr(item_match_result, key, value)
+            if requested_status is not None:
+                item_match_result.status = requested_status
+            elif item_match_result.status is None:
+                item_match_result.status = ERPStatus.SEM_DIVERGENCIA
             if data.yitf_status is not None:
                 item_match_result.yitf_status = data.yitf_status
                 item_match_result.yitf_updated_at = default_utc_now()
@@ -300,6 +307,7 @@ class MatchResultRepository(BaseRepository[ItemMatchResult]):
 
         obj = ItemMatchResult(
             item_id=item_id,
+            status=requested_status or ERPStatus.SEM_DIVERGENCIA,
             **values,
         )
         if data.yitf_status is not None:
@@ -331,7 +339,10 @@ class MatchResultRepository(BaseRepository[ItemMatchResult]):
         """
         model = await self.get_by_item(item_id)
         if model is None:
-            model = ItemMatchResult(item_id=item_id)
+            model = ItemMatchResult(
+                item_id=item_id,
+                status=ERPStatus.SEM_DIVERGENCIA,
+            )
             self.session.add(model)
 
         model.item_referencia = item_reference
@@ -425,12 +436,20 @@ class MatchResultRepository(BaseRepository[ItemMatchResult]):
                 "valor_total_visualizacao",
             }
         )
+        if values.get("status") is None:
+            values.pop("status", None)
         values["linha"] = parser_linha_value(str(linha))
         if model:
             for key, value in values.items():
                 setattr(model, key, value)
+            if model.status is None:
+                model.status = ERPStatus.SEM_DIVERGENCIA
         else:
-            model = ItemMatchResult(item_id=item_id, **values)
+            model = ItemMatchResult(
+                item_id=item_id,
+                status=values.pop("status", ERPStatus.SEM_DIVERGENCIA),
+                **values,
+            )
             self.session.add(model)
 
         await self.session.flush()

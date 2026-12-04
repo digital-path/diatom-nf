@@ -1,0 +1,116 @@
+diff --git a/app/modules/xml_import/service.py b/app/modules/xml_import/service.py
+--- a/app/modules/xml_import/service.py
++++ b/app/modules/xml_import/service.py
+@@ -2786,1 +2786,36 @@
++        # Em uso e consumo, duas ou mais opções com fornecedor correto e valor
++        # total exatamente igual à NF são igualmente válidas pela regra
++        # financeira. Nesse cenário, não há motivo para bloquear o fluxo por
++        # margem zero: mantém-se a primeira opção da ordenação determinística.
++        candidatos_uso_consumo_com_total_exato = [
++            candidato
++            for candidato in candidatos_avaliados
++            if candidato.get("modo_associacao") == TipoAssociacao.USO_CONSUMO
++            and candidato.get("score") == Decimal(1)
++            and candidato.get("score_valor") == Decimal(1)
++            and candidato.get("fornecedor_compativel")
++        ]
++        if (
++            melhor.get("modo_associacao") == TipoAssociacao.USO_CONSUMO
++            and len(candidatos_uso_consumo_com_total_exato) > 1
++        ):
++            logger.info(
++                "Empate financeiro exato em pedidos de uso e consumo. "
++                "Selecionando deterministicamente o primeiro: {}. "
++                "Candidatos equivalentes: {}".format(
++                    melhor["raw"].pedido,
++                    [
++                        candidato["raw"].pedido
++                        for candidato in candidatos_uso_consumo_com_total_exato
++                    ],
++                )
++            )
++            return {
++                **base_resultado,
++                "tipo": TipoPedido.UNICO,
++                "pedido": melhor["raw"],
++                "modo_associacao": TipoAssociacao.USO_CONSUMO,
++                "motivo": "EMPATE_FINANCEIRO_EXATO_USO_CONSUMO",
++            }
++
+         if len(candidatos_avaliados) > 1 and margem < self.margem_minima:
+             candidatos_proximos = [
+                 candidato
+                 for candidato in candidatos_avaliados[1:]
+diff --git a/app/modules/xml_import/api.py b/app/modules/xml_import/api.py
+--- a/app/modules/xml_import/api.py
++++ b/app/modules/xml_import/api.py
+@@ -900,7 +900,8 @@
+     ranked.sort(
+         key=lambda item: (
+             item.compatibility_score is not None,
+             item.compatibility_score or Decimal(0),
++            item.numero or "",
+         ),
+         reverse=True,
+     )
+diff --git a/app/static/js/validacao.js b/app/static/js/validacao.js
+--- a/app/static/js/validacao.js
++++ b/app/static/js/validacao.js
+@@ -1458,7 +1458,14 @@
+   var x3Items = orderData?.items || [];
+   var usageConsumption = orderData?.modo_associacao === 'uso_consumo';
+   var associationEditor = usageConsumption
+-    ? '<div class="order-items-empty"><strong>Pedido de uso e consumo</strong>' +
+-      '<p>Não é necessário associar cada produto da nota a uma linha do pedido. ' +
+-      'O processamento usará a regra financeira e atualizará a composição.</p></div>'
++    ? '<div class="manual-association-panel consumption-association-panel">' +
++      '<div class="manual-association-header"><div>' +
++      '<strong>Pedido de uso e consumo</strong>' +
++      '<p>Não é necessário associar cada produto da nota a uma linha do pedido. ' +
++      'Ao confirmar, o sistema usará a regra financeira e atualizará a composição ' +
++      'com os itens reais do XML antes do YITF.</p></div></div>' +
++      '<div class="manual-association-actions">' +
++      '<button type="button" class="action-btn accept confirm-consumption-order">' +
++      '<i class="fas fa-check"></i> Confirmar pedido</button>' +
++      '</div></div>'
+     : renderManualAssociationEditor(index, orderData, xmlItems, x3Items);
+@@ -1483,2 +1490,17 @@
+-  bindManualAssociationControls(index, orderData);
++  if (usageConsumption) {
++    var confirmConsumptionButton = container.querySelector(
++      '.confirm-consumption-order'
++    );
++    if (confirmConsumptionButton) {
++      confirmConsumptionButton.addEventListener('click', function () {
++        pendingManualOrder = Object.assign({}, orderData, {
++          numero: orderData.numero_pedido
++        });
++        currentAction = 'search_manual';
++        showModal('search_manual');
++      });
++    }
++  } else {
++    bindManualAssociationControls(index, orderData);
++  }
+ }
+diff --git a/test/test_consumption_cfops.py b/test/test_consumption_cfops.py
+--- a/test/test_consumption_cfops.py
++++ b/test/test_consumption_cfops.py
+@@ -380,1 +380,1 @@
+-async def test_same_financial_value_in_two_consumption_orders_requires_selection(
++async def test_same_financial_value_in_two_consumption_orders_selects_best_automatically(
+@@ -393,2 +393,6 @@
+-    assert result["tipo"] == TipoPedido.DUVIDA
+-    assert result["motivo"] == "USO_CONSUMO_FINANCEIRO_AMBIGUO"
++    assert result["tipo"] == TipoPedido.UNICO
++    assert result["pedido"].pedido == "PO002"
++    assert result["modo_associacao"] == TipoAssociacao.USO_CONSUMO
++    assert result["confianca"] == Decimal(1)
++    assert result["margem"] == Decimal(0)
++    assert result["motivo"] == "EMPATE_FINANCEIRO_EXATO_USO_CONSUMO"
+diff --git a/test/test_purchase_order_selection.py b/test/test_purchase_order_selection.py
+--- a/test/test_purchase_order_selection.py
++++ b/test/test_purchase_order_selection.py
+@@ -1518,1 +1518,1 @@
+-                    "score": Decimal("0.40"),
++                    "score": Decimal("0.95"),
