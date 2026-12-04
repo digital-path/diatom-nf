@@ -62,6 +62,40 @@
       <!-- Preenchido via JavaScript -->
     </section>
 
+    <section class="flow-section content-section" id="flowSection">
+      <div class="card">
+        <div class="card-header">
+          <i class="fas fa-diagram-project"></i>
+          <h2>Fluxo da nota fiscal</h2>
+        </div>
+        <div class="card-body">
+          <div class="flow-summary" id="flowSummary"></div>
+          <div class="flow-steps" id="flowSteps"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="admin-flow-section content-section hidden" id="adminFlowSection">
+      <div class="card">
+        <div class="card-header">
+          <i class="fas fa-user-shield"></i>
+          <h2>Operação administrativa</h2>
+        </div>
+        <div class="card-body">
+          <p class="flow-help">
+            As ações abaixo executam jobs reais no Outbox após validação dos
+            pré-requisitos. É necessário informar o usuário responsável.
+          </p>
+          <div class="admin-flow-identity">
+            <label>Responsável
+              <input id="adminRequestedBy" maxlength="100" placeholder="Nome ou matrícula">
+            </label>
+          </div>
+          <div class="admin-flow-actions" id="adminFlowActions"></div>
+        </div>
+      </div>
+    </section>
+
     <section class="timeline-section content-section" id="timelineSection">
       <div class="card">
         <div class="card-header">

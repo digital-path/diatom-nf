@@ -88,6 +88,8 @@ Eventos principais:
   manual `UPDATE_ALL_ITEMS`.
 - `create_product`: cria produtos no X3 quando não existe pedido compatível.
 - `order_created`: cria pedido de compra no X3.
+- `ensure_product_establishment`: executa o YITF e bloqueia a recepção até
+  todos os artigos estarem confirmados no estabelecimento.
 - `receipt_created`: cria ou localiza a recepção no X3.
 - `billing_created`: cria ou localiza o faturamento no X3 e envia validação Sage IVA.
 

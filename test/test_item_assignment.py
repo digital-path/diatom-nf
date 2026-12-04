@@ -253,3 +253,7 @@ async def test_manual_validation_persists_expected_item_mapping(monkeypatch):
     assert tracking.status == FiscalDocumentStatus.ORDER_FOUND
     assert xml_model.status == XMLStatus.VALIDADO
     assert len(created_events) == 1
+    assert all(
+        data.yitf_status.value == "pending" for data in saved_matches.values()
+    )
+    assert created_events[0].event_type == "ensure_product_establishment"

@@ -11,9 +11,17 @@ class X3IntegrationSummarySchema(BaseModel):
     occurred_at: datetime
     method: str
     operation: str | None
+    operation_code: str | None = None
+    operation_label: str | None = None
+    stage: str | None = None
+    origin_event: str | None = None
     http_status: int | None
     duration_ms: int | None
     success: bool
+    http_success: bool = False
+    functional_success: bool = False
+    request_format: str = "text"
+    response_format: str = "text"
     correlation_id: str
 
 
@@ -28,3 +36,8 @@ class X3IntegrationDetailSchema(X3IntegrationSummarySchema):
 class X3IntegrationListSchema(BaseModel):
     data: list[X3IntegrationSummarySchema]
     total: int
+    limit: int
+    offset: int
+    page: int
+    page_size: int
+    total_pages: int

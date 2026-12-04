@@ -5,7 +5,6 @@ from fastapi.staticfiles import StaticFiles
 
 from app.api.router import register_routers
 from app.core.exceptions import register_exception_handlers
-from app.db.init_db import init_db
 
 
 @asynccontextmanager

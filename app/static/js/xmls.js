@@ -51,6 +51,9 @@ async function fetchXmls() {
       pedidoStatus: xml.pedido_status,
       pedidoStatusLabel: xml.pedido_status_label,
       pedidoCriado: xml.pedido_criado,
+      tipoAssociacao: xml.tipo_associacao,
+      estabelecimento: xml.estabelecimento,
+      yitfPendingItems: xml.yitf_pending_items || 0,
       fornecedor: xml.fornecedor,
       cnpj: xml.cnpj,
       valorTotal: xml.valor_total,
@@ -250,6 +253,9 @@ function renderTable() {
           <span class="pedido-cell ${orderStatusClass}">
             ${orderLabel}
           </span>
+          <span class="pedido-cell ${xml.tipoAssociacao === 'uso_consumo' ? 'pedido-status-selecao_manual' : 'pedido-status-encontrado'}">
+            ${xml.tipoAssociacao === 'uso_consumo' ? 'Uso e consumo' : xml.tipoAssociacao === 'convencional' ? 'Convencional' : 'Classificação pendente'}
+          </span>
         </td>
         <td>
           <span class="fornecedor-cell" title="${xml.fornecedor}">${xml.fornecedor}</span>
@@ -299,6 +305,10 @@ function renderTable() {
           <div class="xml-card-item">
             <span class="xml-card-label">Pedido ERP</span>
             <span class="xml-card-value ${orderStatusClass}">${orderLabel}</span>
+          </div>
+          <div class="xml-card-item">
+            <span class="xml-card-label">Classificação</span>
+            <span class="xml-card-value">${xml.tipoAssociacao === 'uso_consumo' ? 'Uso e consumo' : xml.tipoAssociacao === 'convencional' ? 'Convencional' : 'Pendente'}</span>
           </div>
           <div class="xml-card-item">
             <span class="xml-card-label">Valor Total</span>
@@ -460,6 +470,7 @@ function applyFilters() {
       xml.chave.toLowerCase().includes(search) ||
       xml.fornecedor.toLowerCase().includes(search) ||
       (xml.pedidoErp && xml.pedidoErp.toLowerCase().includes(search)) ||
+      (xml.tipoAssociacao && xml.tipoAssociacao.toLowerCase().includes(search)) ||
       (xml.pedidoStatusLabel && xml.pedidoStatusLabel.toLowerCase().includes(search));
 
     // Filtro de status
@@ -588,7 +599,8 @@ function applyFilters() {
       xml.numero.toLowerCase().includes(search) ||
       xml.chave.toLowerCase().includes(search) ||
       xml.fornecedor.toLowerCase().includes(search) ||
-      (xml.pedidoErp && xml.pedidoErp.toLowerCase().includes(search));
+      (xml.pedidoErp && xml.pedidoErp.toLowerCase().includes(search)) ||
+      (xml.tipoAssociacao && xml.tipoAssociacao.toLowerCase().includes(search));
 
     const matchStatus = !status || xml.status === status;
 

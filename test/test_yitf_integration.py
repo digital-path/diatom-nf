@@ -5,7 +5,7 @@ from xml.etree import ElementTree as ET
 import httpx
 import pytest
 
-from app.core.enums.pedido import TipoAssociacao
+from app.core.enums.pedido import TipoAssociacao, YitfStatus
 from app.workers import helper
 from app.modules.purchase_order import service as purchase_order_service
 from app.modules.purchase_order.integrations.x3.mapper import (
@@ -167,24 +167,14 @@ def test_parse_yitf_does_not_turn_generic_error_into_success():
 
 
 @pytest.mark.anyio
-async def test_service_runs_yitm_then_yitf_with_returned_itmref(monkeypatch):
+async def test_service_persists_yitm_itmref_before_yitf_stage(monkeypatch):
     calls = []
 
     async def fake_yitm(*args, **kwargs):
         calls.append("YITM")
         return httpx.Response(200, text=yitm_response(itmref="ART555"))
 
-    async def fake_yitf(*, itmref, stofcy, x3_client):
-        calls.append("YITF")
-        assert itmref == "ART555"
-        assert stofcy == "DM999"
-        return httpx.Response(
-            200,
-            text=make_soap_response(status="1"),
-        )
-
     monkeypatch.setattr(purchase_order_service, "create_product", fake_yitm)
-    monkeypatch.setattr(purchase_order_service, "send_yitf", fake_yitf)
 
     service = PurchaseOrderService(session=SimpleNamespace(), client=object())
     product = await service.create_product(
@@ -198,7 +188,7 @@ async def test_service_runs_yitm_then_yitf_with_returned_itmref(monkeypatch):
         estabelecimento="DM999",
     )
 
-    assert calls == ["YITM", "YITF"]
+    assert calls == ["YITM"]
     assert product.code == "ART555"
 
 
@@ -259,35 +249,26 @@ async def test_yitm_failure_does_not_send_yitf(monkeypatch):
 
 
 @pytest.mark.anyio
-async def test_yitf_failure_prevents_item_processing(monkeypatch):
-    async def fake_yitm(*args, **kwargs):
-        return httpx.Response(200, text=yitm_response(itmref="ART555"))
-
+async def test_yitf_failure_is_not_treated_as_success(monkeypatch):
     async def fake_yitf(**kwargs):
         return httpx.Response(
             200,
             text=make_soap_response(status="0", messages=("Falha ao gravar",)),
         )
 
-    monkeypatch.setattr(purchase_order_service, "create_product", fake_yitm)
     monkeypatch.setattr(purchase_order_service, "send_yitf", fake_yitf)
 
     service = PurchaseOrderService(session=SimpleNamespace(), client=object())
     with pytest.raises(RuntimeError, match="não confirmou"):
-        await service.create_product(
-            ProductRow(
-                name="PECA TESTE",
-                quantity=Decimal("2"),
-                unidade="UN",
-                ncm="73182200",
-            ),
-            tipo_associacao=TipoAssociacao.USO_CONSUMO,
+        await service.ensure_product_in_establishment(
+            itmref="ART555",
             estabelecimento="DM001",
+            product_description="PECA TESTE",
         )
 
 
 @pytest.mark.anyio
-async def test_existing_article_is_registered_in_establishment(monkeypatch):
+async def test_existing_article_is_marked_pending_for_yitf_stage(monkeypatch):
     ensured = []
 
     class FakePurchaseOrderService:
@@ -298,6 +279,9 @@ async def test_existing_article_is_registered_in_establishment(monkeypatch):
             ensured.append(kwargs)
 
     class FakeMatchResultService:
+        async def get_by_item(self, item_id):
+            return None
+
         async def save_match_result(self, *, item_id, data):
             return ItemMatchResultStub(item_id=item_id, data=data)
 
@@ -311,39 +295,23 @@ async def test_existing_article_is_registered_in_establishment(monkeypatch):
     )
 
     assert result.item_id == 1
-    assert ensured == [
-        {
-            "itmref": "ARTEX",
-            "estabelecimento": "DM001",
-            "product_description": "PECA EXISTENTE",
-        }
-    ]
+    assert ensured == []
+    assert result.yitf_status == YitfStatus.PENDING
 
 
 @pytest.mark.anyio
 async def test_worker_retry_does_not_duplicate_yitm(monkeypatch):
     yitm_calls = 0
     yitf_calls = 0
+    stored = {}
 
     class FakePurchaseOrderService:
-        fetch_calls = 0
-
         async def fetch_products(self, ncm):
-            self.fetch_calls += 1
-            if self.fetch_calls == 1:
-                return []
-            return [{"name": "PECA RETRY", "code": "ARTRETRY"}]
-
-        async def ensure_product_in_establishment(self, **kwargs):
-            nonlocal yitf_calls
-            yitf_calls += 1
-            if yitf_calls == 1:
-                raise RuntimeError("falha transitória no YITF")
+            return []
 
         async def create_product(self, product, **kwargs):
             nonlocal yitm_calls
             yitm_calls += 1
-            await self.ensure_product_in_establishment(**kwargs)
             return ProductCreate(
                 id=1,
                 name="PECA RETRY",
@@ -351,9 +319,20 @@ async def test_worker_retry_does_not_duplicate_yitm(monkeypatch):
                 quantity=Decimal("3"),
             )
 
+        async def ensure_product_in_establishment(self, **kwargs):
+            nonlocal yitf_calls
+            yitf_calls += 1
+            if yitf_calls == 1:
+                raise RuntimeError("falha transitória no YITF")
+
     class FakeMatchResultService:
+        async def get_by_item(self, item_id):
+            return stored.get(item_id)
+
         async def save_match_result(self, *, item_id, data):
-            return ItemMatchResultStub(item_id=item_id, data=data)
+            model = ItemMatchResultStub(item_id=item_id, data=data)
+            stored[item_id] = model
+            return model
 
     service = FakePurchaseOrderService()
     match_service = FakeMatchResultService()
@@ -368,6 +347,13 @@ async def test_worker_retry_does_not_duplicate_yitm(monkeypatch):
         estabelecimento="DM001",
     )
 
+    with pytest.raises(RuntimeError, match="falha transitória"):
+        await service.ensure_product_in_establishment(
+            itmref=first_result.item_referencia,
+            estabelecimento="DM001",
+            product_description=first_result.nome,
+        )
+
     second_result = await helper.process_item(
         item,
         service,
@@ -376,10 +362,17 @@ async def test_worker_retry_does_not_duplicate_yitm(monkeypatch):
         tipo_associacao=TipoAssociacao.USO_CONSUMO,
         estabelecimento="DM001",
     )
+    await service.ensure_product_in_establishment(
+        itmref=second_result.item_referencia,
+        estabelecimento="DM001",
+        product_description=second_result.nome,
+    )
 
-    assert first_result is None
+    assert first_result is not None
     assert second_result is not None
     assert yitm_calls == 1
+    assert first_result.item_referencia == "ARTRETRY"
+    assert second_result.item_referencia == "ARTRETRY"
     assert yitf_calls == 2
 
 
@@ -402,3 +395,5 @@ class ItemMatchResultStub:
         self.linha = data.linha
         self.quantidade = data.quantidade
         self.valor_unitario = data.valor_unitario
+        self.nome = data.nome
+        self.yitf_status = data.yitf_status or YitfStatus.NOT_REQUIRED

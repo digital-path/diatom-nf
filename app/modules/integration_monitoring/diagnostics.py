@@ -14,6 +14,10 @@ import httpx
 from app.core.logging import logger
 from app.db.session import SessionProd
 from app.modules.integration_monitoring.model import X3IntegrationLogModel
+from app.modules.integration_monitoring.content import (
+    analyze_communication_result,
+    detect_content_format,
+)
 
 
 @dataclass(frozen=True)
@@ -134,6 +138,18 @@ async def record_x3_communication(
     """
     context = current_x3_context()
     response_text = response.text if response is not None else None
+    content_type = (
+        response.headers.get("content-type") if response is not None else None
+    )
+    exception_text = (
+        f"{error.__class__.__name__}: {error}" if error is not None else None
+    )
+    http_success, functional_success = analyze_communication_result(
+        http_status=response.status_code if response is not None else None,
+        response_payload=response_text,
+        content_type=content_type,
+        exception=exception_text,
+    )
     model = X3IntegrationLogModel(
         id=str(uuid.uuid4()),
         tracking_id=context.tracking_id,
@@ -143,16 +159,16 @@ async def record_x3_communication(
         method=method.upper(),
         url=url,
         operation=operation or infer_operation(method, url, payload),
-        content_type=(
-            response.headers.get("content-type") if response is not None else None
-        ),
+        content_type=content_type,
         request_payload=_request_payload(method, url, payload),
         response_payload=response_text,
+        request_format=detect_content_format(payload, None),
+        response_format=detect_content_format(response_text, content_type),
+        http_success=http_success,
+        functional_success=functional_success,
         http_status=response.status_code if response is not None else None,
         duration_ms=max(0, int((time.monotonic() - started_at) * 1000)),
-        exception=(
-            f"{error.__class__.__name__}: {error}" if error is not None else None
-        ),
+        exception=exception_text,
         correlation_id=context.correlation_id,
     )
     await _persist_log(model)

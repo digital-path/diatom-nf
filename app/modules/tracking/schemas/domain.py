@@ -67,6 +67,35 @@ class TimelineItemSchema(BaseModel):
     duration_ms: int | None = None
 
 
+class ProcessingFlowStepSchema(BaseModel):
+    key: str
+    title: str
+    status: str
+    description: str
+    technical_code: str | None = None
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    error: str | None = None
+
+
+class YitfItemSchema(BaseModel):
+    xml_item_id: int
+    description: str | None = None
+    itmref: str | None = None
+    status: str
+    error: str | None = None
+
+
+class ManualFlowActionSchema(BaseModel):
+    action: str
+    event_type: str | None = None
+    event_id: int | None = None
+    label: str
+    description: str
+    enabled: bool = True
+    blocked_reason: str | None = None
+
+
 class ValidacaoResponseSchema(BaseModel):
     xml: XMLSchema
     erp: ERPSchema
@@ -75,3 +104,8 @@ class ValidacaoResponseSchema(BaseModel):
     can_unlink_order: bool = False
     operation_in_progress: bool = False
     timeline: list[TimelineItemSchema] = Field(default_factory=list)
+    flow: list[ProcessingFlowStepSchema] = Field(default_factory=list)
+    available_actions: list[ManualFlowActionSchema] = Field(default_factory=list)
+    tipo_associacao: str | None = None
+    estabelecimento: str | None = None
+    yitf_items: list[YitfItemSchema] = Field(default_factory=list)

@@ -14,6 +14,14 @@ class TipoAssociacao(str, enum.Enum):
     USO_CONSUMO = "uso_consumo"
 
 
+class YitfStatus(str, enum.Enum):
+    NOT_REQUIRED = "not_required"
+    PENDING = "pending"
+    PROCESSING = "processing"
+    DONE = "done"
+    ERROR = "error"
+
+
 class OrderSearchStatus(str, enum.Enum):
     AGUARDANDO_PESQUISA = "aguardando_pesquisa"
     PESQUISANDO = "pesquisando"

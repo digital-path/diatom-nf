@@ -4,7 +4,7 @@ from asyncio import sleep
 from sqlalchemy import select
 
 from app.core.enums.fiscal_status import FiscalDocumentStatus
-from app.core.enums.pedido import TipoAssociacao, TipoPedido
+from app.core.enums.pedido import TipoAssociacao, TipoPedido, YitfStatus
 from app.core.enums.xml_import_status import ERPStatus, XMLStatus
 from app.core.logging import logger
 from app.modules.application_settings.service import ApplicationSettingsService
@@ -147,6 +147,67 @@ async def _reconcile_duplicate_reception(
     return None
 
 
+async def _schedule_receipt(event: OutboxContext, *, enqued_by: str) -> None:
+    """Cria uma única recepção pendente para o tracking atual."""
+    list_active = getattr(event.outbox_service, "list_active_by_tracking", None)
+    active = (
+        await list_active(
+            tracking_id=event.tracking_model.id,
+            event_types={OutboxEventType.RECEIPT_CREATED.value},
+        )
+        if callable(list_active)
+        else []
+    )
+    if active:
+        return
+    await event.outbox_service.create(
+        OutboxEventCreate(
+            aggregate_type="tracking_model",
+            aggregate_id=event.tracking_model.id,
+            enqued_by=enqued_by,
+            tracking_id=event.tracking_model.id,
+            event_type=OutboxEventType.RECEIPT_CREATED,
+            payload=OutBoxPayload(
+                quotation_id=event.tracking_model.id,
+                quotation_number=event.tracking_model.tracking_code,
+            ),
+        )
+    )
+
+
+async def _schedule_product_establishment(
+    event: OutboxContext,
+    *,
+    xml_import_model,
+    enqued_by: str,
+) -> None:
+    """Enfileira a garantia de YITF antes da recepção."""
+    list_active = getattr(event.outbox_service, "list_active_by_tracking", None)
+    active = (
+        await list_active(
+            tracking_id=event.tracking_model.id,
+            event_types={OutboxEventType.ENSURE_PRODUCT_ESTABLISHMENT.value},
+        )
+        if callable(list_active)
+        else []
+    )
+    if active:
+        return
+    await event.outbox_service.create(
+        OutboxEventCreate(
+            aggregate_type="xml_model",
+            aggregate_id=xml_import_model.id,
+            enqued_by=enqued_by,
+            tracking_id=event.tracking_model.id,
+            event_type=OutboxEventType.ENSURE_PRODUCT_ESTABLISHMENT,
+            payload=OutBoxPayload(
+                quotation_id=event.tracking_model.id,
+                quotation_number=event.tracking_model.tracking_code,
+            ),
+        )
+    )
+
+
 async def _validate_purchase_order(
     *,
     event: OutboxContext,
@@ -284,25 +345,33 @@ async def _validate_purchase_order(
 
             result.status = ERPStatus[rule_result.status]
 
+        existing_match = getattr(item, "match_result", None)
+        same_item = (
+            existing_match is not None
+            and existing_match.item_referencia == result.item_referencia
+        )
+        result.yitf_status = (
+            YitfStatus.DONE
+            if same_item
+            and getattr(existing_match, "yitf_status", None) == YitfStatus.DONE
+            else YitfStatus.PENDING
+            if tipo_associacao == TipoAssociacao.USO_CONSUMO
+            else YitfStatus.NOT_REQUIRED
+        )
         await match_result_service.save_match_result(item_id=item.id, data=result)
 
     has_critical = any(
         rule_result.severity.name == "CRITICAL" for rule_result in all_rule_results
     )
     if not has_critical:
-        await event.outbox_service.create(
-            OutboxEventCreate(
-                aggregate_type="tracking_model",
-                aggregate_id=tracking_model.id,
+        if tipo_associacao == TipoAssociacao.USO_CONSUMO:
+            await _schedule_product_establishment(
+                event,
+                xml_import_model=xml_import_model,
                 enqued_by="validate_purchase_order",
-                tracking_id=tracking_model.id,
-                event_type=OutboxEventType.RECEIPT_CREATED,
-                payload=OutBoxPayload(
-                    quotation_id=tracking_model.id,
-                    quotation_number=tracking_model.tracking_code,
-                ),
             )
-        )
+        else:
+            await _schedule_receipt(event, enqued_by="validate_purchase_order")
     elif any("necessita aprovação" in result.message for result in all_rule_results):
         xml_import_model.status = XMLStatus.PENDENTE_AVALIACAO
     else:
@@ -547,6 +616,105 @@ async def validate_selected_purchase_order(event: OutboxContext) -> None:
 
 
 @outbox_job(backoff_seconds=backoff_seconds)
+async def ensure_product_establishment(event: OutboxContext) -> None:
+    """
+    Garante que todos os artigos de uso e consumo estejam no estabelecimento.
+
+    A classificação é recalculada pelas linhas atuais do pedido no X3. Somente
+    depois que todos os artigos estiverem confirmados o job enfileira a
+    recepção. ITMREFs repetidos são agrupados para evitar chamadas duplicadas.
+    """
+    session = event.session
+    client = event.x3_client
+    tracking_model = event.tracking_model
+    xml_import_service = XMLImportService(session=session, client=client)
+    purchase_order_service = PurchaseOrderService(session=session, client=client)
+    match_result_service = MatchResultService(session=session, client=client)
+
+    xml_import_model = await xml_import_service.find_outbox_by_id(
+        id=event.event.aggregate_id
+    )
+    if not xml_import_model:
+        xml_import_model = await xml_import_service.find_by_tracking_id(
+            tracking_model.id
+        )
+    if not xml_import_model or not tracking_model.purchase_order:
+        raise ValueError(
+            "A preparação do YITF exige nota e pedido de compra vinculados"
+        )
+
+    matcher = await _build_matcher(session=session, client=client)
+    order_lines = await matcher.match_itens(
+        {"pedido": tracking_model.purchase_order.order}
+    )
+    tipo_associacao = matcher.classificar_uso_consumo(order_lines or [])
+    tracking_model.purchase_order.tipo_associacao = tipo_associacao
+
+    match_results = await match_result_service.list_by_xml_import(xml_import_model.id)
+    if len(match_results) != len(xml_import_model.items):
+        raise ValueError(
+            "Não há associação local de todos os itens para validar o YITF"
+        )
+
+    if tipo_associacao == TipoAssociacao.CONVENCIONAL:
+        await match_result_service.update_yitf_status(
+            item_ids=[item.item_id for item in match_results],
+            status=YitfStatus.NOT_REQUIRED,
+        )
+        await _schedule_receipt(
+            event,
+            enqued_by="ensure_product_establishment_conventional",
+        )
+        session.add(tracking_model)
+        return
+
+    estabelecimento = await xml_import_service.ensure_estabelecimento(
+        xml_import_model
+    )
+    grouped_items: dict[str, list] = {}
+    for item in match_results:
+        itmref = str(item.item_referencia or "").strip()
+        if not itmref:
+            raise ValueError(
+                f"O item XML {item.item_id} não possui ITMREF para executar o YITF"
+            )
+        grouped_items.setdefault(itmref, []).append(item)
+
+    for itmref, item_group in grouped_items.items():
+        if all(item.yitf_status == YitfStatus.DONE for item in item_group):
+            continue
+
+        item_ids = [item.item_id for item in item_group]
+        await match_result_service.update_yitf_status(
+            item_ids=item_ids,
+            status=YitfStatus.PROCESSING,
+        )
+        await session.commit()
+        try:
+            await purchase_order_service.ensure_product_in_establishment(
+                itmref=itmref,
+                estabelecimento=estabelecimento,
+                product_description=item_group[0].nome,
+            )
+        except Exception as exc:
+            await match_result_service.update_yitf_status(
+                item_ids=item_ids,
+                status=YitfStatus.ERROR,
+                error=str(exc),
+            )
+            await session.commit()
+            raise
+
+        await match_result_service.update_yitf_status(
+            item_ids=item_ids,
+            status=YitfStatus.DONE,
+        )
+
+    await _schedule_receipt(event, enqued_by="ensure_product_establishment")
+    session.add(tracking_model)
+
+
+@outbox_job(backoff_seconds=backoff_seconds)
 async def receipt_created(event: OutboxContext) -> None:
     """
     Cria ou localiza a recepção de um pedido no X3.
@@ -591,6 +759,7 @@ async def receipt_created(event: OutboxContext) -> None:
     allowed_receipt_statuses = {
         FiscalDocumentStatus.ORDER_FOUND,
         FiscalDocumentStatus.ORDER_CREATED,
+        FiscalDocumentStatus.RECEPTION_PENDING,
     }
     if (
         not current_state
@@ -603,6 +772,37 @@ async def receipt_created(event: OutboxContext) -> None:
             f"(status={getattr(current_state, 'status', None)})"
         )
         return
+
+    purchase_order = tracking_model.purchase_order
+    if purchase_order.tipo_associacao == TipoAssociacao.USO_CONSUMO:
+        match_results = await MatchResultService(session=session).list_by_xml_import(
+            tracking_model.xml_import.id
+        )
+        pending_yitf = [
+            item
+            for item in match_results
+            if item.yitf_status != YitfStatus.DONE
+        ]
+        if (
+            not match_results
+            or len(match_results) != len(tracking_model.xml_import.items)
+            or pending_yitf
+        ):
+            await _schedule_product_establishment(
+                event,
+                xml_import_model=tracking_model.xml_import,
+                enqued_by="receipt_yitf_guard",
+            )
+            tracking_model.message = (
+                "A recepção aguarda a confirmação do YITF para "
+                f"{len(pending_yitf)} item(ns)."
+            )
+            session.add(tracking_model)
+            logger.warning(
+                f"Recepção da nota {tracking_model.id} bloqueada: "
+                f"YITF pendente para {len(pending_yitf)} item(ns)"
+            )
+            return
 
     tracking_model.status = FiscalDocumentStatus.RECEPTION_PROCESSING
     session.add(tracking_model)
@@ -1130,6 +1330,7 @@ async def update_order(event: OutboxContext) -> None:
             f"{xml_import_model.id}; atualização não será repetida"
         )
         return
+    was_order_created = tracking_model.status == FiscalDocumentStatus.ORDER_CREATED
 
     matcher = await _build_matcher(session=session, client=client)
     current_items = await matcher.match_itens({"pedido": order}) or []
@@ -1265,26 +1466,26 @@ async def update_order(event: OutboxContext) -> None:
     xml_import_model.status = XMLStatus.VALIDADO
     session.add(xml_import_model)
 
-    if tracking_model.status == FiscalDocumentStatus.ORDER_CREATED:
-        logger.info(
-            f"Pedido {order} já estava atualizado para a nota "
-            f"{xml_import_model.id}; recebimento não será reenfileirado"
-        )
-    else:
-        tracking_model.status = FiscalDocumentStatus.ORDER_CREATED
-        session.add(tracking_model)
-        await event.outbox_service.create(
-            OutboxEventCreate(
-                aggregate_type="tracking_model",
-                aggregate_id=tracking_model.id,
-                enqued_by="update_order_uso_consumo",
-                tracking_id=tracking_model.id,
-                event_type=OutboxEventType.RECEIPT_CREATED,
-                payload=OutBoxPayload(
-                    quotation_id=tracking_model.id,
-                    quotation_number=tracking_model.tracking_code,
-                ),
+    tracking_model.status = FiscalDocumentStatus.ORDER_CREATED
+    session.add(tracking_model)
+    if not was_order_created:
+        if tipo_associacao == TipoAssociacao.USO_CONSUMO:
+            await _schedule_product_establishment(
+                event,
+                xml_import_model=xml_import_model,
+                enqued_by="update_order",
             )
-        )
+        else:
+            await _schedule_receipt(event, enqued_by="update_order")
+    elif tipo_associacao == TipoAssociacao.USO_CONSUMO:
+        list_matches = getattr(match_result_service, "list_by_xml_import", None)
+        if callable(list_matches):
+            current_matches = await list_matches(xml_import_model.id)
+            if any(item.yitf_status != YitfStatus.DONE for item in current_matches):
+                await _schedule_product_establishment(
+                    event,
+                    xml_import_model=xml_import_model,
+                    enqued_by="update_order_recovery",
+                )
 
     await session.commit()

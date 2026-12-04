@@ -2,6 +2,7 @@ from decimal import Decimal
 
 from pydantic import BaseModel
 
+from app.core.enums.pedido import YitfStatus
 from app.core.enums.xml_import_status import ERPStatus
 
 
@@ -26,3 +27,4 @@ class MatchExtra(BaseModel):
     codigo_tributario_cofins: str | None = None  # XQCSTCOF
     codigo_fornecedor: str | None = None
     status: ERPStatus | None = None
+    yitf_status: YitfStatus | None = None

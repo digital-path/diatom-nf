@@ -3,6 +3,7 @@ from typing import TYPE_CHECKING, Mapping
 from sqlalchemy import select, update
 from sqlalchemy.orm import selectinload
 
+from app.core.enums.pedido import YitfStatus
 from app.modules.purchase_order.model import PurchaseOrderModel
 from app.modules.xml_import.exceptions.exceptions import XmlAlreadyExistsException
 from app.modules.xml_import.model import ItemMatchResult, XMLImportItems, XMLImportModel
@@ -10,6 +11,7 @@ from app.modules.xml_import.schemas.extract.base import BaseSchema
 from app.modules.xml_import.schemas.nfe_55_schema import NFeSchema
 from app.shared.models.tracking import DocumentTrackingModel
 from app.shared.repositories.repository import BaseRepository
+from app.shared.util import default_utc_now
 
 
 def parser_linha_value(linha: str) -> int:
@@ -205,8 +207,6 @@ class MatchResultRepository(BaseRepository[ItemMatchResult]):
             A busca considera o item e o código de referência para manter o
             reprocessamento idempotente.
         """
-        # verifica se já existe um registro para esse item_id
-
         stmt = (
             select(ItemMatchResult)
             .where(ItemMatchResult.item_id == item_id)
@@ -215,23 +215,97 @@ class MatchResultRepository(BaseRepository[ItemMatchResult]):
         with self.session.no_autoflush:
             result = await self.session.execute(stmt)
             item_match_result = result.scalars().first()
-        if item_match_result:
-            return item_match_result
+
         data.linha = parser_linha_value(data.linha)
+        values = data.model_dump(
+            exclude={
+                "codigo_fornecedor",
+                "unidade",
+                "valor_total",
+                "valor_total_comparacao",
+                "valor_total_visualizacao",
+            }
+        )
+        values.pop("yitf_status", None)
+
+        if item_match_result:
+            for key, value in values.items():
+                setattr(item_match_result, key, value)
+            if data.yitf_status is not None:
+                item_match_result.yitf_status = data.yitf_status
+                item_match_result.yitf_updated_at = default_utc_now()
+                if data.yitf_status != YitfStatus.ERROR:
+                    item_match_result.yitf_error = None
+            self.session.add(item_match_result)
+            return item_match_result
+
         obj = ItemMatchResult(
             item_id=item_id,
-            **data.model_dump(
-                exclude={
-                    "codigo_fornecedor",
-                    "unidade",
-                    "valor_total",
-                    "valor_total_comparacao",
-                    "valor_total_visualizacao",
-                }
-            ),
+            **values,
         )
+        if data.yitf_status is not None:
+            obj.yitf_status = data.yitf_status
+            obj.yitf_updated_at = default_utc_now()
         self.session.add(obj)
         return obj
+
+    async def get_by_item(self, item_id: int) -> ItemMatchResult | None:
+        """Busca o vínculo persistido de um único item da NF-e."""
+        stmt = select(ItemMatchResult).where(ItemMatchResult.item_id == item_id)
+        with self.session.no_autoflush:
+            return (await self.session.execute(stmt)).scalars().first()
+
+    async def save_yitm_product(
+        self,
+        *,
+        item_id: int,
+        item_reference: str,
+        name: str,
+        quantity,
+        yitf_status: YitfStatus,
+    ) -> ItemMatchResult:
+        """
+        Persiste imediatamente o ITMREF retornado pelo YITM.
+
+        O registro é gravado antes do YITF para que um retry não dependa da
+        consulta por NCM para reencontrar o artigo recém-criado.
+        """
+        model = await self.get_by_item(item_id)
+        if model is None:
+            model = ItemMatchResult(item_id=item_id)
+            self.session.add(model)
+
+        model.item_referencia = item_reference
+        model.nome = name
+        model.quantidade = quantity
+        model.yitf_status = yitf_status
+        model.yitf_error = None
+        model.yitf_updated_at = default_utc_now()
+        await self.session.flush()
+        return model
+
+    async def update_yitf_status(
+        self,
+        *,
+        item_ids: list[int],
+        status: YitfStatus,
+        error: str | None = None,
+    ) -> int:
+        """Atualiza o estado YITF de um conjunto de itens em uma operação."""
+        if not item_ids:
+            return 0
+        stmt = (
+            update(ItemMatchResult)
+            .where(ItemMatchResult.item_id.in_(item_ids))
+            .values(
+                yitf_status=status,
+                yitf_error=error,
+                yitf_updated_at=default_utc_now(),
+            )
+        )
+        result = await self.session.execute(stmt)
+        await self.session.flush()
+        return result.rowcount or 0
 
     async def list_by_xml_import(self, xml_import_id: int) -> list[ItemMatchResult]:
         """

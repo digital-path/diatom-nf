@@ -38,7 +38,17 @@
     <section class="monitor-list-card">
       <div class="monitor-list-header">
         <strong id="monitorCount">0 comunicações</strong>
-        <span id="monitorUpdated">Ainda não atualizado</span>
+        <div class="monitor-list-tools">
+          <label>Por página
+            <select id="pageSize">
+              <option value="10" selected>10</option>
+              <option value="25">25</option>
+              <option value="50">50</option>
+              <option value="100">100</option>
+            </select>
+          </label>
+          <span id="monitorUpdated">Ainda não atualizado</span>
+        </div>
       </div>
       <div class="monitor-table-wrap">
         <table class="monitor-table">
@@ -53,6 +63,15 @@
       </div>
       <div id="monitorEmpty" class="monitor-empty hidden">
         Nenhuma comunicação encontrada para os filtros informados.
+      </div>
+      <div class="monitor-pagination">
+        <button id="previousPage" class="secondary-button" disabled>
+          <i class="fas fa-chevron-left"></i> Anterior
+        </button>
+        <span id="pageInfo">Página 1 de 1</span>
+        <button id="nextPage" class="secondary-button" disabled>
+          Próxima <i class="fas fa-chevron-right"></i>
+        </button>
       </div>
     </section>
   </main>
@@ -72,7 +91,7 @@
       <button data-code-tab="response">Resposta recebida</button>
     </div>
     <div class="code-actions">
-      <button id="toggleFormatted" class="secondary-button">Visualização formatada</button>
+      <button id="toggleFormatted" class="secondary-button">Visualização original</button>
       <button id="copyCode" class="secondary-button"><i class="fas fa-copy"></i> Copiar</button>
       <a id="downloadCode" class="secondary-button"><i class="fas fa-download"></i> Download</a>
     </div>

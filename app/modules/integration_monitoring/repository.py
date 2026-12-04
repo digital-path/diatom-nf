@@ -4,6 +4,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.integration_monitoring.model import X3IntegrationLogModel
+from app.modules.outbox.model import OutBoxEventModel
 from app.modules.xml_import.model import XMLImportModel
 
 
@@ -50,6 +51,15 @@ class X3IntegrationRepository:
                 (X3IntegrationLogModel.http_status >= 400)
                 | (X3IntegrationLogModel.http_status.is_(None))
                 | X3IntegrationLogModel.exception.is_not(None)
+                | (X3IntegrationLogModel.functional_success.is_(False))
+                | (
+                    X3IntegrationLogModel.functional_success.is_(None)
+                    & X3IntegrationLogModel.response_payload.ilike("%<status>0</status>%")
+                )
+                | (
+                    X3IntegrationLogModel.functional_success.is_(None)
+                    & X3IntegrationLogModel.response_payload.ilike('%"success":false%')
+                )
             )
         return conditions
 
@@ -110,3 +120,14 @@ class X3IntegrationRepository:
             .limit(limit)
         )
         return list((await self.session.execute(stmt)).scalars().all())
+
+    async def get_events_by_ids(
+        self,
+        event_ids: set[int],
+    ) -> dict[int, OutBoxEventModel]:
+        """Carrega os eventos Outbox usados como contexto das chamadas X3."""
+        if not event_ids:
+            return {}
+        stmt = select(OutBoxEventModel).where(OutBoxEventModel.id.in_(event_ids))
+        rows = (await self.session.execute(stmt)).scalars().all()
+        return {row.id: row for row in rows}

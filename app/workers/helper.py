@@ -1,6 +1,6 @@
 from decimal import ROUND_HALF_UP, Decimal
 
-from app.core.enums.pedido import TipoAssociacao
+from app.core.enums.pedido import TipoAssociacao, YitfStatus
 from app.workers.schemas.app import ProductCreate, ProductRow
 
 from app.modules.purchase_order.service import PurchaseOrderService
@@ -84,6 +84,7 @@ async def create_product(
     product_row = ProductRow(
         name=item.product_description,
         quantity=item.quantity,
+        item_id=item.id,
         unidade=item.unit,
         ncm=item.product_code,
     )
@@ -177,23 +178,47 @@ async def process_item(
                     estabelecimento,
                 )
             )
-            product = await fetch_products(item, purchase_order_service)
-            if not product:
-                product = await create_product(
-                    item,
-                    purchase_order_service,
-                    tipo_associacao=tipo_associacao,
-                    estabelecimento=estabelecimento,
+            get_existing = getattr(match_result_service, "get_by_item", None)
+            existing_match = (
+                await get_existing(item.id) if callable(get_existing) else None
+            )
+            if existing_match and existing_match.item_referencia:
+                logger.info(
+                    "Reutilizando ITMREF persistido | nota={} item={} itmref={}".format(
+                        getattr(item, "xml_import_id", None),
+                        item.id,
+                        existing_match.item_referencia,
+                    )
                 )
-            elif tipo_associacao == TipoAssociacao.USO_CONSUMO:
-                await purchase_order_service.ensure_product_in_establishment(
-                    itmref=product.code,
-                    estabelecimento=estabelecimento,
-                    product_description=product.name,
+                product = ProductCreate(
+                    id=item.id,
+                    name=getattr(existing_match, "nome", None)
+                    or item.product_description,
+                    code=existing_match.item_referencia,
+                    quantity=existing_match.quantidade or item.quantity,
                 )
+            else:
+                product = await fetch_products(item, purchase_order_service)
+                if not product:
+                    product = await create_product(
+                        item,
+                        purchase_order_service,
+                        tipo_associacao=tipo_associacao,
+                        estabelecimento=estabelecimento,
+                    )
+
+            yitf_status = (
+                YitfStatus.DONE
+                if existing_match
+                and getattr(existing_match, "yitf_status", None) == YitfStatus.DONE
+                else YitfStatus.PENDING
+                if tipo_associacao == TipoAssociacao.USO_CONSUMO
+                else YitfStatus.NOT_REQUIRED
+            )
             extra = mount_match_extra(
                 product=product, item=item, linha=linha, extra=extra
             )
+            extra.yitf_status = yitf_status
 
             return await match_result_service.save_match_result(
                 item_id=item.id, data=extra

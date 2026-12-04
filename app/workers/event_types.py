@@ -9,3 +9,4 @@ class OutboxEventType(StrEnum):
     ORDER_CREATED = "order_created"
     CREATED_PRODUCT = "create_product"
     UPDATE_ORDER = "update_order"
+    ENSURE_PRODUCT_ESTABLISHMENT = "ensure_product_establishment"

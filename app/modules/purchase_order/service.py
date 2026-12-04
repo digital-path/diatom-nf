@@ -4,7 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import TypeAdapter
 
 from app.core.config import settings
-from app.core.enums.pedido import TipoAssociacao
+from app.core.enums.pedido import TipoAssociacao, YitfStatus
 from app.core.integrations.x3 import X3HttpClient
 from app.core.logging import logger
 from app.modules.purchase_order.integrations.x3.clients import (
@@ -70,7 +70,7 @@ class PurchaseOrderService(BaseService):
         estabelecimento: str | None = None,
     ) -> ProductCreate:
         """
-        Cria um artigo e, quando necessário, o associa ao estabelecimento.
+        Cria um artigo e preserva o ITMREF retornado pelo X3.
 
         Args:
             product: Dados do artigo extraídos da NF-e.
@@ -82,10 +82,12 @@ class PurchaseOrderService(BaseService):
 
         Raises:
             ValueError: Quando o X3 não retorna um ``ITMREF`` válido.
-            RuntimeError: Quando o ``YITF`` não confirma a associação.
-
         Efeitos colaterais:
-            Envia ``YITM`` e, no fluxo de uso e consumo, ``YITF`` ao X3.
+            Envia ``YITM`` e persiste o vínculo pendente para as próximas etapas.
+
+        Observações:
+            O YITF é executado depois, pelo job de preparação de artigos, para
+            que o ITMREF sobreviva a uma falha e não exija novo YITM no retry.
         """
         logger.info(f"Criando produto {product.name}")
         normalized_unit = normalize_unit(
@@ -104,11 +106,19 @@ class PurchaseOrderService(BaseService):
             )
 
         created_product = ProductCreate(**_product, quantity=product.quantity)
-        if tipo_associacao == TipoAssociacao.USO_CONSUMO:
-            await self.ensure_product_in_establishment(
-                itmref=created_product.code,
-                estabelecimento=estabelecimento,
-                product_description=created_product.name,
+        if product.item_id is not None:
+            from app.modules.xml_import.service import MatchResultService
+
+            await MatchResultService(session=self.session).save_yitm_product(
+                item_id=product.item_id,
+                item_reference=created_product.code,
+                name=created_product.name,
+                quantity=created_product.quantity,
+                yitf_status=(
+                    YitfStatus.PENDING
+                    if tipo_associacao == TipoAssociacao.USO_CONSUMO
+                    else YitfStatus.NOT_REQUIRED
+                ),
             )
         return created_product
 

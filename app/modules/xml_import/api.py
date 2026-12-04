@@ -2,6 +2,7 @@ import asyncio
 import json
 import re
 from decimal import Decimal
+from uuid import uuid4
 
 import httpx
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
@@ -13,16 +14,21 @@ from app.core.enums.xml_import_status import TipoAcao, XMLStatus
 from app.core.integrations.x3 import X3HttpClient
 from app.core.logging import logger
 from app.modules.application_settings.service import ApplicationSettingsService
+from app.modules.integration_monitoring.api import require_x3_monitor_access
 
 from app.modules.outbox.schemas.db_schema import OutboxEventCreate, OutBoxPayload
 from app.modules.outbox.service import OutBoxService
 from app.modules.outbox.repository import OutBoxEventRepository
+from app.modules.outbox.model import OutboxStatus
 from app.modules.reception.service import ReceptionService
 from app.modules.tracking.schemas.domain import ValidacaoResponseSchema
 from app.modules.tracking.schemas.respost import RecebidosRespostListSchema
 from app.modules.tracking.service import (
     TrackingService,
+    build_available_actions,
+    build_processing_flow,
     build_tracking_timeline,
+    build_yitf_items,
     can_unlink_purchase_order,
 )
 from app.modules.xml_import.deps import file_extract
@@ -45,6 +51,9 @@ from app.modules.xml_import.schemas.response_schema import (
     PurchaseOrderItemSchema,
     PurchaseOrderOptionSchema,
     PurchaseOrdersPageSchema,
+    AdminFlowOperationResponse,
+    AdvanceFlowRequest,
+    ReprocessFlowRequest,
     ResponseSchema,
 )
 from app.modules.xml_import.service import (
@@ -135,6 +144,41 @@ def method_payment_to_bool(value: str) -> bool:
     return value.lower() == "true"
 
 
+def _status_for_reprocessed_event(tracking, event_type: str) -> None:
+    """Restaura o estado mínimo exigido pelo job reprocessado."""
+    if event_type == OutboxEventType.FIND_PURCHASE_ORDER.value:
+        tracking.status = FiscalDocumentStatus.ORDER_SEARCHING
+    elif event_type in {
+        OutboxEventType.CREATED_PRODUCT.value,
+        OutboxEventType.ORDER_CREATED.value,
+    }:
+        tracking.status = FiscalDocumentStatus.PRODUCT_CREATE
+    elif event_type == OutboxEventType.UPDATE_ORDER.value:
+        tracking.status = FiscalDocumentStatus.ORDER_READY
+    elif event_type == OutboxEventType.RECEIPT_CREATED.value:
+        created = bool(
+            tracking.purchase_order
+            and getattr(tracking.purchase_order, "was_created", False)
+        )
+        tracking.status = (
+            FiscalDocumentStatus.ORDER_CREATED
+            if created
+            else FiscalDocumentStatus.ORDER_FOUND
+        )
+    elif event_type == OutboxEventType.ENSURE_PRODUCT_ESTABLISHMENT.value:
+        created = bool(
+            tracking.purchase_order
+            and getattr(tracking.purchase_order, "was_created", False)
+        )
+        tracking.status = (
+            FiscalDocumentStatus.ORDER_CREATED
+            if created
+            else FiscalDocumentStatus.ORDER_FOUND
+        )
+    elif event_type == OutboxEventType.BILLING_CREATED.value:
+        tracking.status = FiscalDocumentStatus.RECEPTION_DONE
+
+
 async def _get_tracking(
     *,
     tracking_service: TrackingService,
@@ -209,9 +253,8 @@ async def import_xml(
             await outbox_service.create(send_reception_event)
 
             success = True
-        except XmlAlreadyExistsException as e:
-            logger.error(e)
-            raise XMLInvalidException(str(e))
+        except XmlAlreadyExistsException:
+            raise
         except Exception as e:
             logger.error(e)
             raise XMLInvalidException(str(e))
@@ -223,13 +266,22 @@ async def import_xml(
             "metadata": json.loads(metadata) if metadata else metadata,
             "warning": False,
         }
+    except XmlAlreadyExistsException:
+        logger.info(f"XML duplicado: {file.filename}")
+        return {
+            "success": False,
+            "message": "Esta nota fiscal já está cadastrada no sistema.",
+            "filename": file.filename,
+            "metadata": {},
+            "warning": True,
+        }
     except Exception as e:
         logger.error(e)
         return {
             "success": False,
             "message": str(e),
             "filename": file.filename,
-            "metadata": json.loads(metadata) if metadata else metadata,
+            "metadata": {},
             "warning": True,
         }
 
@@ -249,7 +301,245 @@ async def validacao(
     result = map_validacao_response(tracking)
     events = await OutBoxEventRepository(session).list_by_tracking_ids([xml_id])
     return result.model_copy(
-        update={"timeline": build_tracking_timeline(tracking, events)}
+        update={
+            "timeline": build_tracking_timeline(tracking, events),
+            "flow": build_processing_flow(tracking, events),
+            "available_actions": build_available_actions(tracking, events),
+            "tipo_associacao": (
+                tracking.purchase_order.tipo_associacao.value
+                if tracking.purchase_order
+                else None
+            ),
+            "estabelecimento": tracking.xml_import.estabelecimento,
+            "yitf_items": build_yitf_items(tracking),
+        }
+    )
+
+
+@router.post(
+    "/validacao/{xml_id}/reprocess",
+    response_model=AdminFlowOperationResponse,
+)
+async def reprocess_flow(
+    xml_id: int,
+    payload: ReprocessFlowRequest,
+    session: AsyncSession = Depends(get_session),
+    x3_client: X3HttpClient = Depends(get_x3_client),
+    _admin: None = Depends(require_x3_monitor_access),
+):
+    """
+    Reexecuta uma etapa que falhou, mantendo o histórico anterior.
+
+    A nova execução recebe uma `group_key` própria para não herdar o limite de
+    tentativas do grupo anterior e é enfileirada normalmente pelo Outbox.
+    """
+    tracking = await _get_tracking(
+        tracking_service=TrackingService(session, x3_client),
+        xml_id=xml_id,
+        for_update=True,
+    )
+    events = await OutBoxEventRepository(session).list_by_tracking_ids([xml_id])
+    if any(
+        event.status
+        in {OutboxStatus.PENDING, OutboxStatus.ENQUEUED, OutboxStatus.PROCESSING}
+        for event in events
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Já existe uma etapa em processamento para esta nota",
+        )
+
+    failed_event = next(
+        (
+            event
+            for event in events
+            if (
+                event.id == payload.event_id
+                if payload.event_id is not None
+                else event.status in {OutboxStatus.FAILED, OutboxStatus.ABANDONED}
+            )
+            and event.status in {OutboxStatus.FAILED, OutboxStatus.ABANDONED}
+        ),
+        None,
+    )
+    if failed_event is None:
+        raise HTTPException(
+            status_code=409,
+            detail="Não há etapa com erro disponível para reprocessamento",
+        )
+
+    try:
+        event_type = OutboxEventType(failed_event.event_type)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail="O evento com erro possui um tipo desconhecido",
+        ) from exc
+
+    if event_type in {
+        OutboxEventType.RECEIPT_CREATED,
+        OutboxEventType.ENSURE_PRODUCT_ESTABLISHMENT,
+        OutboxEventType.BILLING_CREATED,
+    } and not tracking.purchase_order:
+        raise HTTPException(
+            status_code=409,
+            detail="A etapa exige um pedido previamente associado",
+        )
+    if event_type == OutboxEventType.BILLING_CREATED and not tracking.reception:
+        raise HTTPException(
+            status_code=409,
+            detail="O faturamento exige uma recepção concluída",
+        )
+    if (
+        event_type == OutboxEventType.ENSURE_PRODUCT_ESTABLISHMENT
+        and not tracking.xml_import.estabelecimento
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="O YITF exige um estabelecimento definido",
+        )
+
+    _status_for_reprocessed_event(tracking, event_type.value)
+    retry_payload = OutBoxPayload.model_validate(failed_event.payload)
+    retry_payload.requested_by = payload.requested_by
+    retry_payload.request_reason = payload.reason
+    retry_payload.previous_event_id = failed_event.id
+    tracking.message = (
+        f"Etapa {event_type.value} solicitada para reprocessamento "
+        f"por {payload.requested_by}."
+    )
+    session.add(tracking)
+
+    new_event = await OutBoxService(session, x3_client).create(
+        OutboxEventCreate(
+            aggregate_type=failed_event.aggregate_type,
+            aggregate_id=failed_event.aggregate_id,
+            tracking_id=tracking.id,
+            event_type=event_type,
+            group_key=(
+                f"{failed_event.aggregate_type}:{failed_event.aggregate_id}:"
+                f"{event_type.value}:manual:{uuid4().hex}"
+            ),
+            enqued_by=f"manual_reprocess:{payload.requested_by}"[:100],
+            payload=retry_payload,
+        )
+    )
+    await session.commit()
+    return AdminFlowOperationResponse(
+        success=True,
+        message=f"Reprocessamento de {event_type.value} agendado",
+        event_id=new_event.id,
+        event_type=event_type.value,
+    )
+
+
+@router.post(
+    "/validacao/{xml_id}/advance",
+    response_model=AdminFlowOperationResponse,
+)
+async def advance_flow(
+    xml_id: int,
+    payload: AdvanceFlowRequest,
+    session: AsyncSession = Depends(get_session),
+    x3_client: X3HttpClient = Depends(get_x3_client),
+    _admin: None = Depends(require_x3_monitor_access),
+):
+    """Executa o próximo job permitido, validando os pré-requisitos reais."""
+    tracking = await _get_tracking(
+        tracking_service=TrackingService(session, x3_client),
+        xml_id=xml_id,
+        for_update=True,
+    )
+    events = await OutBoxEventRepository(session).list_by_tracking_ids([xml_id])
+    available = build_available_actions(tracking, events)
+    selected = next(
+        (
+            action
+            for action in available
+            if action.action == "advance"
+            and action.event_type == payload.event_type
+        ),
+        None,
+    )
+    if selected is None:
+        blocked = next(
+            (
+                action.blocked_reason
+                for action in available
+                if action.event_type == payload.event_type
+            ),
+            None,
+        )
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                blocked
+                or "A etapa escolhida não está disponível para o estado atual da nota"
+            ),
+        )
+
+    if selected.event_type == OutboxEventType.RECEIPT_CREATED.value:
+        if not tracking.purchase_order:
+            raise HTTPException(
+                status_code=409,
+                detail="A recepção exige um pedido previamente associado",
+            )
+        tracking.status = FiscalDocumentStatus.RECEPTION_PENDING
+        aggregate_type = "tracking_model"
+        aggregate_id = tracking.id
+    elif selected.event_type == OutboxEventType.BILLING_CREATED.value:
+        if not tracking.reception:
+            raise HTTPException(
+                status_code=409,
+                detail="O faturamento exige uma recepção concluída",
+            )
+        tracking.status = FiscalDocumentStatus.RECEPTION_DONE
+        aggregate_type = "tracking_model"
+        aggregate_id = tracking.id
+    elif (
+        selected.event_type == OutboxEventType.ENSURE_PRODUCT_ESTABLISHMENT.value
+    ):
+        if not tracking.purchase_order or not tracking.xml_import.estabelecimento:
+            raise HTTPException(
+                status_code=409,
+                detail="O YITF exige pedido e estabelecimento definidos",
+            )
+        _status_for_reprocessed_event(tracking, selected.event_type)
+        aggregate_type = "xml_model"
+        aggregate_id = tracking.xml_import.id
+    else:
+        raise HTTPException(
+            status_code=422,
+            detail="Tipo de próxima etapa não suportado",
+        )
+
+    flow_payload = OutBoxPayload(
+        quotation_id=tracking.id,
+        quotation_number=tracking.tracking_code,
+        requested_by=payload.requested_by,
+        request_reason=payload.reason,
+    )
+    tracking.message = (
+        f"Etapa {selected.event_type} iniciada manualmente por "
+        f"{payload.requested_by}."
+    )
+    session.add(tracking)
+    new_event = await OutBoxService(session, x3_client).create(
+        OutboxEventCreate(
+            aggregate_type=aggregate_type,
+            aggregate_id=aggregate_id,
+            tracking_id=tracking.id,
+            event_type=selected.event_type,
+            enqued_by=f"manual_advance:{payload.requested_by}"[:100],
+            payload=flow_payload,
+        )
+    )
+    await session.commit()
+    return AdminFlowOperationResponse(
+        success=True,
+        message=selected.label,
+        event_id=new_event.id,
+        event_type=selected.event_type,
     )
 
 

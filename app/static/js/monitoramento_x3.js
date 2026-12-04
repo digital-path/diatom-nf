@@ -1,6 +1,9 @@
 let currentDetail = null;
 let currentCodeTab = 'request';
 let formatted = true;
+let currentPage = 1;
+let pageSize = 10;
+let totalPages = 1;
 
 function monitorToken() {
   let token = sessionStorage.getItem('x3-monitor-token');
@@ -19,7 +22,10 @@ function escapeHtml(value) {
 }
 
 function queryString() {
-  const params = new URLSearchParams({ limit: '200' });
+  const params = new URLSearchParams({
+    limit: String(pageSize),
+    offset: String((currentPage - 1) * pageSize)
+  });
   const fields = {
     filterInvoice: 'invoice_number',
     filterOrder: 'order_number',
@@ -36,24 +42,45 @@ function queryString() {
 }
 
 async function loadIntegrations() {
-  const response = await fetch('/api/v1/x3-integrations?' + queryString());
+  const response = await fetch('/api/v1/x3-integrations?' + queryString(), {
+    headers: { 'X-Monitor-Token': monitorToken() }
+  });
   const data = await response.json();
+  if (!response.ok) {
+    alert(data.detail || 'Não foi possível carregar o monitoramento.');
+    return;
+  }
   const body = document.getElementById('monitorBody');
   body.innerHTML = (data.data || []).map(item => {
-    const successClass = item.success ? 'http-success' : 'http-error';
+    const successClass = item.functional_success ? 'http-success' : 'http-error';
+    const httpClass = item.http_success ? 'http-success' : 'http-error';
+    const operationLabel = item.operation_label || 'Operação X3';
+    const operationCode = item.operation_code || item.operation || '—';
     return '<tr data-communication-id="' + escapeHtml(item.id) + '">' +
       '<td>' + new Date(item.occurred_at).toLocaleString('pt-BR') + '</td>' +
       '<td>' + escapeHtml(item.tracking_id || '—') + '</td>' +
       '<td>' + escapeHtml(item.order_number || '—') + '</td>' +
-      '<td>' + escapeHtml(item.operation || '—') + '</td>' +
+      '<td><div class="operation-cell"><strong>' + escapeHtml(operationLabel) +
+      '</strong><code>' + escapeHtml(operationCode) + '</code>' +
+      '<small>' + escapeHtml(item.stage || 'Etapa não identificada') + '</small>' +
+      (item.origin_event ? '<small>Origem: ' + escapeHtml(item.origin_event) + '</small>' : '') +
+      '</div></td>' +
       '<td>' + escapeHtml(item.method) + '</td>' +
-      '<td><span class="http-badge ' + successClass + '">' +
+      '<td><span class="http-badge ' + httpClass + '">' +
       escapeHtml(item.http_status || 'erro') + '</span></td>' +
       '<td>' + (item.duration_ms == null ? '—' : item.duration_ms + ' ms') + '</td>' +
-      '<td>' + (item.success ? 'Sucesso' : 'Falha') + '</td></tr>';
+      '<td><span class="http-badge ' + successClass + '">' +
+      (item.functional_success ? 'Sucesso funcional' : 'Falha funcional') +
+      '</span>' + (!item.http_success && item.functional_success ? '' : '') +
+      '</td></tr>';
   }).join('');
   document.getElementById('monitorCount').textContent =
     (data.total || 0) + ' comunicação(ões)';
+  totalPages = Math.max(1, data.total_pages || 1);
+  document.getElementById('pageInfo').textContent =
+    'Página ' + (data.page || currentPage) + ' de ' + totalPages;
+  document.getElementById('previousPage').disabled = currentPage <= 1;
+  document.getElementById('nextPage').disabled = currentPage >= totalPages;
   document.getElementById('monitorEmpty').classList.toggle('hidden', Boolean(data.data?.length));
   document.getElementById('monitorUpdated').textContent =
     'Atualizado às ' + new Date().toLocaleTimeString('pt-BR');
@@ -72,13 +99,21 @@ async function openDetail(id) {
     return;
   }
   currentDetail = data;
-  document.getElementById('detailTitle').textContent = data.operation || 'Comunicação X3';
+  document.getElementById('detailTitle').textContent =
+    data.operation_label || data.operation_code || 'Comunicação X3';
   document.getElementById('detailMeta').innerHTML =
     '<span>HTTP ' + escapeHtml(data.http_status || 'sem resposta') + '</span>' +
+    '<span>' + (data.functional_success ? 'Sucesso funcional' : 'Falha funcional') + '</span>' +
+    '<span>Código: ' + escapeHtml(data.operation_code || '—') + '</span>' +
+    '<span>Etapa: ' + escapeHtml(data.stage || '—') + '</span>' +
     '<span>' + escapeHtml(data.method) + '</span>' +
     '<span>' + new Date(data.occurred_at).toLocaleString('pt-BR') + '</span>' +
     '<span>' + escapeHtml((data.duration_ms || 0) + ' ms') + '</span>' +
     '<span>Correlação: ' + escapeHtml(data.correlation_id) + '</span>';
+  document.querySelector('[data-code-tab="request"]').textContent =
+    'Requisição (' + String(data.request_format || 'texto').toUpperCase() + ')';
+  document.querySelector('[data-code-tab="response"]').textContent =
+    'Resposta (' + String(data.response_format || 'texto').toUpperCase() + ')';
   document.getElementById('downloadCode').dataset.communicationId = id;
   document.getElementById('detailBackdrop').classList.remove('hidden');
   document.getElementById('detailDrawer').classList.remove('hidden');
@@ -102,12 +137,27 @@ function formatXml(value) {
   }
 }
 
+function formatJson(value) {
+  if (!value) return '(vazio)';
+  try {
+    return JSON.stringify(JSON.parse(value), null, 2);
+  } catch (_) {
+    return value;
+  }
+}
+
 function currentCode() {
   if (!currentDetail) return '';
   const value = currentCodeTab === 'request'
     ? currentDetail.request_payload
     : currentDetail.response_payload || currentDetail.exception;
-  return formatted ? formatXml(value) : (value || '(vazio)');
+  if (!formatted) return value || '(vazio)';
+  const format = currentCodeTab === 'request'
+    ? currentDetail.request_format
+    : currentDetail.response_format;
+  if (format === 'xml') return formatXml(value);
+  if (format === 'json') return formatJson(value);
+  return value || '(vazio)';
 }
 
 function renderCode() {
@@ -120,7 +170,25 @@ function renderCode() {
 document.addEventListener('DOMContentLoaded', () => {
   loadIntegrations();
   document.getElementById('btnRefresh').addEventListener('click', loadIntegrations);
-  document.getElementById('btnApplyFilters').addEventListener('click', loadIntegrations);
+  document.getElementById('btnApplyFilters').addEventListener('click', () => {
+    currentPage = 1;
+    loadIntegrations();
+  });
+  document.getElementById('pageSize').addEventListener('change', event => {
+    pageSize = Number(event.target.value);
+    currentPage = 1;
+    loadIntegrations();
+  });
+  document.getElementById('previousPage').addEventListener('click', () => {
+    if (currentPage <= 1) return;
+    currentPage -= 1;
+    loadIntegrations();
+  });
+  document.getElementById('nextPage').addEventListener('click', () => {
+    if (currentPage >= totalPages) return;
+    currentPage += 1;
+    loadIntegrations();
+  });
   document.getElementById('closeDetail').addEventListener('click', () => {
     document.getElementById('detailBackdrop').classList.add('hidden');
     document.getElementById('detailDrawer').classList.add('hidden');
@@ -133,6 +201,9 @@ document.addEventListener('DOMContentLoaded', () => {
   });
   document.getElementById('toggleFormatted').addEventListener('click', () => {
     formatted = !formatted;
+    document.getElementById('toggleFormatted').textContent = formatted
+      ? 'Visualização original'
+      : 'Visualização formatada';
     renderCode();
   });
   document.getElementById('copyCode').addEventListener('click', async () => {

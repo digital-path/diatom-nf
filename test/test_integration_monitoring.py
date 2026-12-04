@@ -10,6 +10,11 @@ from fastapi.testclient import TestClient
 from app.core.config import settings
 from app.modules.integration_monitoring import diagnostics
 from app.modules.integration_monitoring.api import require_x3_monitor_access
+from app.modules.integration_monitoring.content import (
+    analyze_communication_result,
+    detect_content_format,
+)
+from app.modules.integration_monitoring.service import X3IntegrationService
 
 
 @pytest.mark.anyio
@@ -116,6 +121,27 @@ def test_monitor_metadata_dates_are_serializable():
     assert item.occurred_at.tzinfo is not None
 
 
+def test_monitor_listing_routes_require_admin_dependency():
+    from main import app
+
+    protected_paths = {
+        "/api/v1/x3-integrations",
+        "/api/v1/x3-integrations/tracking/{tracking_id}",
+    }
+    routes = {
+        route.path: route
+        for route in app.routes
+        if getattr(route, "path", None) in protected_paths
+    }
+
+    assert set(routes) == protected_paths
+    for route in routes.values():
+        dependencies = [
+            dependency.call for dependency in route.dependant.dependencies
+        ]
+        assert require_x3_monitor_access in dependencies
+
+
 def test_monitoring_page_and_navigation_link_are_available():
     from main import app
 
@@ -126,3 +152,95 @@ def test_monitoring_page_and_navigation_link_are_available():
     assert monitoring.status_code == 200
     assert "Monitoramento de Integrações X3" in monitoring.text
     assert "/monitoramento-x3" in home.text
+    assert home.text.index("Enviar XMLs") < home.text.index("Notas fiscais")
+
+
+def test_soap_http_200_with_functional_status_zero_is_failure():
+    soap = (
+        '<Envelope><Body><saveReturn><status>0</status></saveReturn>'
+        "<multiRef><message>Erro funcional</message></multiRef></Body></Envelope>"
+    )
+
+    http_success, functional_success = analyze_communication_result(
+        http_status=200,
+        response_payload=soap,
+        content_type="text/xml",
+        exception=None,
+    )
+
+    assert http_success is True
+    assert functional_success is False
+
+
+def test_monitor_ui_has_pagination_and_xml_json_formatters():
+    from pathlib import Path
+
+    javascript = Path("app/static/js/monitoramento_x3.js").read_text()
+
+    assert "pageSize" in javascript
+    assert "formatXml" in javascript
+    assert "formatJson" in javascript
+    assert "request_format" in javascript
+    assert "response_format" in javascript
+
+
+def test_monitor_detects_xml_json_and_plain_text():
+    assert detect_content_format('{"ok": true}', "application/json") == "json"
+    assert detect_content_format("<root/>", "application/xml") == "xml"
+    assert detect_content_format("texto livre", "text/plain") == "text"
+
+
+def test_monitor_json_explicit_error_is_functional_failure():
+    http_success, functional_success = analyze_communication_result(
+        http_status=200,
+        response_payload='{"success": false, "error": "campo inválido"}',
+        content_type="application/json",
+        exception=None,
+    )
+
+    assert http_success is True
+    assert functional_success is False
+
+
+@pytest.mark.anyio
+async def test_monitor_pagination_preserves_total_and_page_metadata():
+    now = datetime.now(timezone.utc)
+    row = SimpleNamespace(
+        id="abc",
+        tracking_id=1,
+        outbox_event_id=2,
+        order_number="PO1",
+        occurred_at=now,
+        method="POST",
+        operation="YVALIDFAT",
+        http_status=200,
+        duration_ms=12,
+        correlation_id="corr",
+        request_payload="<PARAM/>",
+        response_payload="<Envelope><status>1</status></Envelope>",
+        content_type="application/xml",
+        request_format="xml",
+        response_format="xml",
+        http_success=True,
+        functional_success=True,
+        exception=None,
+    )
+
+    class FakeRepository:
+        async def list(self, **kwargs):
+            return [row], 21
+
+        async def get_events_by_ids(self, ids):
+            return {}
+
+    service = X3IntegrationService(SimpleNamespace())
+    service.repo = FakeRepository()
+
+    result = await service.list(limit=10, offset=20)
+
+    assert result["page"] == 3
+    assert result["page_size"] == 10
+    assert result["total"] == 21
+    assert result["total_pages"] == 3
+    assert result["data"][0].operation_label == "Validando faturamento no Sage IVA"
+    assert result["data"][0].stage == "Finalização da nota fiscal"

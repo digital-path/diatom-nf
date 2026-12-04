@@ -237,10 +237,7 @@ def outbox_job(
                         tracking_id=event.tracking_id,
                         enqued_by=event.enqued_by,
                         event_type=event.event_type,
-                        payload=OutBoxPayload(
-                            quotation_id=event.aggregate_id,
-                            quotation_number=None,
-                        ),
+                        payload=OutBoxPayload.model_validate(event.payload),
                         group_key=event.group_key,
                     )
                     await outbox_service.create(retry_event)

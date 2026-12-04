@@ -11,10 +11,12 @@ from sqlalchemy import (
     Integer,
     Numeric,
     String,
+    Text,
     func,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from app.core.enums.pedido import YitfStatus
 from app.core.enums.xml_import_status import ERPStatus, FornecedorStatus, XMLStatus
 from app.db.base import Base
 from app.modules.xml_import.schemas.nfe_55_schema import NFeItemSchema
@@ -270,6 +272,25 @@ class ItemMatchResult(Base):
         default=ERPStatus.SEM_DIVERGENCIA,
         index=True,
     )
+    yitf_status: Mapped[YitfStatus] = mapped_column(
+        SAEnum(YitfStatus, native_enum=False),
+        nullable=False,
+        default=YitfStatus.NOT_REQUIRED,
+        server_default=YitfStatus.NOT_REQUIRED.name,
+        comment="Estado da associação do artigo ao estabelecimento no X3",
+    )
+    yitf_error: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+        default=None,
+        comment="Última falha funcional ou de comunicação do YITF",
+    )
+    yitf_updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        default=None,
+        comment="Data da última atualização do estado YITF",
+    )
     item: Mapped["XMLImportItems"] = relationship(
         "XMLImportItems", back_populates="match_result", init=False
     )
@@ -299,6 +320,7 @@ class ItemMatchResult(Base):
         xml_import_item_id: int,
         item_referencia: str,
         status: ERPStatus,
+        yitf_status: YitfStatus = YitfStatus.NOT_REQUIRED,
     ):
         return cls(
             nome=nome,
@@ -308,4 +330,5 @@ class ItemMatchResult(Base):
             item_id=xml_import_item_id,
             item_referencia=item_referencia,
             status=status,
+            yitf_status=yitf_status,
         )

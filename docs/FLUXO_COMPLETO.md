@@ -62,7 +62,7 @@ As principais tabelas são:
 | `document_tracking` | `DocumentTrackingModel` | Processo fiscal, status, código de rastreamento e pagamento no cartão |
 | `xml_import` | `XMLImportModel` | Cabeçalho da NF-e, fornecedor, estabelecimento e vínculo com o tracking |
 | `xml_import_items` | `XMLImportItems` | Itens extraídos da NF-e |
-| `item_match_result` | `ItemMatchResult` | Vínculo do item XML com a linha e o artigo do X3 |
+| `item_match_result` | `ItemMatchResult` | Vínculo do item XML com a linha/artigo do X3 e estado do YITF |
 | `purchase_order` | `PurchaseOrderModel` | Pedido vinculado à nota e classificação `tipo_associacao` |
 | `reception` | `ReceptionModel` | Código da recepção `PTHNUM` |
 | `billing` | `BillingModel` | Número do faturamento `NUM` |
@@ -86,6 +86,15 @@ document_tracking 1 ─── 1 xml_import 1 ─── N xml_import_items
 `PurchaseOrderModel.tipo_associacao` foi criado para preservar a classificação
 `CONVENCIONAL` ou `USO_CONSUMO`. A decisão é feita pelos CFOPs das linhas
 consultadas no pedido do X3, não pelo CFOP individual da NF-e.
+
+Cada `ItemMatchResult` também preserva:
+
+- `yitf_status`: `NOT_REQUIRED`, `PENDING`, `PROCESSING`, `DONE` ou `ERROR`;
+- `yitf_error`: última falha do YITF;
+- `yitf_updated_at`: instante da última mudança.
+
+O `ITMREF` do YITM é gravado nesse vínculo antes do YITF. Assim, um retry não
+depende de a consulta por NCM já enxergar o artigo recém-criado.
 
 ## 4. Fluxo completo de uma NF-e
 
@@ -254,7 +263,8 @@ _validate_purchase_order()
 ├── DivergenceEngine.evaluate_quantidade()
 ├── MatchResultService.save_match_result()
 └── OutBoxService.create()
-    └── event_type = receipt_created, se não houver divergência crítica
+    ├── event_type = ensure_product_establishment, no uso e consumo
+    └── event_type = receipt_created, no fluxo convencional
 ```
 
 O vínculo global é uma atribuição exclusiva item XML × linha do X3. Se houver
@@ -262,7 +272,8 @@ ambiguidade, o tracking vai para `ORDER_SELECTION_PENDING` e nenhuma recepção 
 enfileirada.
 
 A classificação é calculada a partir de `ordered_results`, que são as linhas
-reais do pedido no X3, e salva em `purchase_order.tipo_associacao`.
+reais do pedido no X3, e salva em `purchase_order.tipo_associacao`. O mesmo
+resultado define `yitf_status=PENDING` nos itens de uso e consumo.
 
 ### 5.3 Caminho genérico declarado
 
@@ -385,15 +396,13 @@ quando há linhas de pedido existentes capazes de produzir a classificação.
 
 ```text
 process_item()
+├── MatchResultService.get_by_item()
+│   └── reutiliza ITMREF persistido, quando existente
 ├── fetch_products()
 │   └── PurchaseOrderService.fetch_products()
 │       ├── mount_product_url()
 │       ├── X3HttpClient.get()
 │       └── parse_products_response()
-│
-├── artigo encontrado
-│   └── se tipo_associacao == USO_CONSUMO
-│       └── PurchaseOrderService.ensure_product_in_establishment()
 │
 ├── artigo não encontrado
 │   └── create_product()
@@ -402,11 +411,8 @@ process_item()
 │           │   ├── product_to_x3_param_xml()
 │           │   └── X3HttpClient.post()  # YITM
 │           ├── parser.get_itmref_from_soap()
-│           └── se USO_CONSUMO:
-│               └── ensure_product_in_establishment()
-│                   ├── product_to_yitf_param_xml()
-│                   ├── X3HttpClient.post()  # YITF
-│                   └── parser.parse_yitf_response()
+│           └── MatchResultService.save_yitm_product()
+│               └── persiste ITMREF e yitf_status
 │
 └── mount_match_extra()
     └── MatchResultService.save_match_result()
@@ -419,6 +425,11 @@ registra o erro e retorna `None`, permitindo a tentativa de criação.
 `process_item()` registra falha e retorna `None`; o job que chamou o helper
 detecta que a quantidade de resultados não corresponde à quantidade de itens e
 interrompe o avanço do fluxo.
+
+O `process_item()` não envia mais o YITF diretamente. Ele deixa cada item em
+`PENDING` ou `NOT_REQUIRED`; o YITF é executado pelo job central
+`ensure_product_establishment`, depois de o pedido estar completo e antes da
+recepção.
 
 ### 6.2 YITM
 
@@ -438,6 +449,28 @@ só é usado quando a resposta não declara status de falha.
 
 O YITF só executa quando `purchase_order.tipo_associacao` é
 `TipoAssociacao.USO_CONSUMO`.
+
+**Caminho de execução:**
+
+```text
+jobs.ensure_product_establishment()
+├── XMLImportService.find_outbox_by_id()
+├── XMLMatcher.match_itens()
+├── XMLMatcher.classificar_uso_consumo()
+├── MatchResultService.list_by_xml_import()
+├── agrupa itens por ITMREF
+├── MatchResultService.update_yitf_status(PROCESSING)
+├── PurchaseOrderService.ensure_product_in_establishment()
+│   ├── clients.ensure_product_in_establishment()
+│   ├── product_to_yitf_param_xml()
+│   ├── X3HttpClient.post()
+│   └── parser.parse_yitf_response()
+├── MatchResultService.update_yitf_status(DONE)
+└── OutBoxService.create(receipt_created)
+```
+
+Os itens com o mesmo `ITMREF` são agrupados, portanto o X3 recebe uma única
+chamada para o artigo naquela execução. Itens já em `DONE` são ignorados.
 
 Montagem:
 
@@ -468,9 +501,14 @@ O mapper rejeita `ITMREF` ou `STOFCY` vazio. O cliente reutiliza
 - não trata erro genérico como sucesso;
 - não aceita resposta SOAP inválida.
 
-Falha do YITM impede o YITF. Falha do YITF impede a persistência da associação
-do item e o avanço para o próximo job. Em retry, `fetch_products()` tenta
-localizar o artigo já criado antes de chamar o YITM novamente.
+Falha do YITM impede o YITF. Falha do YITF marca os itens afetados como
+`ERROR`, não cria `receipt_created` e deixa o evento seguir o retry normal. Em
+um novo processamento, o `ITMREF` salvo em `ItemMatchResult` é reutilizado
+antes de qualquer nova tentativa de YITM.
+
+`receipt_created` possui uma segunda proteção: se o pedido é de uso e consumo e
+algum item não está em `DONE`, a recepção não é enviada. O job coloca novamente
+`ensure_product_establishment` no Outbox e registra o motivo.
 
 Os logs incluem a descrição do artigo, `ITMREF`, `STOFCY`, status e mensagens.
 Os payloads completos ficam em `x3_integration_log` por meio de
@@ -481,8 +519,8 @@ Os payloads completos ficam em `x3_integration_log` por meio de
 | Etapa | Convencional | Uso e consumo |
 |---|---|---|
 | Classificação | Linhas do pedido sem CFOP configurado | Pelo menos uma linha com CFOP configurado |
-| Artigo existente | Reutiliza `ITMREF` | Reutiliza `ITMREF` e envia YITF |
-| Artigo ausente | Envia YITM | Envia YITM e depois YITF |
+| Artigo existente | Reutiliza `ITMREF` | Reutiliza `ITMREF` e enfileira YITF |
+| Artigo ausente | Envia YITM | Envia YITM, persiste `ITMREF` e enfileira YITF |
 | Próxima etapa | Associação/recepção | Só avança após YITF confirmado |
 
 ## 7. Outbox e workers
@@ -548,12 +586,17 @@ sujeitos ao retry.
 | `validate_selected_purchase_order` | `jobs.validate_selected_purchase_order()` | `_validate_purchase_order()` e, se válido, `receipt_created` |
 | `create_product` | `jobs.create_product()` | `order_created` ou erro |
 | `order_created` | `jobs.order_created()` | `receipt_created` ou recuperação de recepção |
-| `update_order` | `jobs.update_order()` | `receipt_created` |
+| `update_order` | `jobs.update_order()` | `ensure_product_establishment` ou `receipt_created` |
+| `ensure_product_establishment` | `jobs.ensure_product_establishment()` | `receipt_created` após todos os itens em `DONE` |
 | `receipt_created` | `jobs.receipt_created()` | `billing_created` ou conclusão no cartão |
 | `billing_created` | `jobs.billing_created()` | Conclusão; não cria próximo evento |
 
 O registro efetivo de jobs está em `JOB_REGISTRY`. O mapa `JOBS` em
 `app/workers/__init__.py` é construído pelo nome das funções.
+
+O payload dos eventos também aceita `requested_by`, `request_reason` e
+`previous_event_id` para auditoria de reprocessamentos manuais. Em retry
+automático, o payload original é preservado.
 
 ## 8. Recepção
 
@@ -562,6 +605,8 @@ O registro efetivo de jobs está em `JOB_REGISTRY`. O mapa `JOBS` em
 ```text
 jobs.receipt_created()
 ├── relê status e pedido com lock
+├── valida todos os itens YITF em DONE
+│   └── se pendente/falho: enfileira ensure_product_establishment e retorna
 ├── ReceptionService.get_by_pohnum()
 │   ├── mount_pohnum_url()
 │   ├── X3HttpClient.get()
@@ -583,6 +628,11 @@ Antes de criar, o job procura recepção pelo pedido e confirma que a recepção
 encontrada corresponde à chave da NF-e. Se a chave já estiver cadastrada em
 outra recepção, `_reconcile_duplicate_reception()` só aceita o resultado quando
 recepção por pedido, recepção por chave, número da NF e pedido são compatíveis.
+
+Em pedidos de uso e consumo, a recepção também exige todos os
+`ItemMatchResult.yitf_status` em `DONE`. Essa verificação cobre eventos antigos,
+reprocessamentos e chamadas manuais, mesmo que outro caminho tenha enfileirado
+`receipt_created` cedo demais.
 
 O YPTH usa:
 
@@ -678,8 +728,31 @@ HTTP e depois de uma resposta bem-sucedida. O histórico pode ser consultado por
 - `GET /api/v1/x3-integrations/tracking/{tracking_id}`;
 - tela `/monitoramento-x3`.
 
-Os endpoints de payload completo e download exigem
-`X-Monitor-Token`, comparado com `X3_MONITOR_ACCESS_TOKEN`.
+Todas as rotas de dados do monitoramento, inclusive listagem e consulta por
+tracking, exigem `X-Monitor-Token`, comparado com
+`X3_MONITOR_ACCESS_TOKEN`.
+
+O diagnóstico persiste:
+
+- formato da requisição e da resposta (`xml`, `json` ou `text`);
+- sucesso HTTP;
+- sucesso funcional;
+- evento Outbox de origem.
+
+`integration_monitoring.content.analyze_communication_result()` interpreta
+`status` SOAP, `STATRET` e JSON. Uma resposta SOAP HTTP 200 com `status=0` é
+apresentada como falha funcional.
+
+A listagem usa `limit` e `offset`, informa total e páginas e aceita 10, 25, 50
+ou 100 registros por página. O frontend formata XML e JSON, mantém o código
+técnico e permite alternar para o conteúdo original.
+
+Descrições são contextuais:
+
+- `YPOH` em `order_created`: criação do pedido;
+- `YPOH` em `update_order`: atualização da composição do pedido;
+- `YVALIDFAT` em `billing_created`: validação do faturamento no Sage IVA,
+  dentro da finalização da nota fiscal.
 
 ## 11. Rastreamento de uma nota
 
@@ -702,6 +775,38 @@ O `outbox_job` inicia o contexto de diagnóstico com `tracking_id`,
 `outbox_event_id` e `event_type`. Quando o pedido já está carregado, adiciona
 `order_number`. Por isso, cada chamada YITM, YITF, YPTH, YPIH ou consulta pode
 ser correlacionada ao evento responsável.
+
+## 11.1 Reprocessamento e escolha da próxima etapa
+
+A tela de validação recebe de `build_processing_flow()` o fluxo detalhado e de
+`build_available_actions()` as próximas ações permitidas.
+
+Endpoints administrativos:
+
+- `POST /api/v1/xml/validacao/{xml_id}/reprocess`;
+- `POST /api/v1/xml/validacao/{xml_id}/advance`.
+
+Ambos exigem `X-Monitor-Token` e um `requested_by`.
+
+O reprocessamento:
+
+1. localiza um evento `FAILED` ou `ABANDONED`;
+2. recusa eventos concluídos ou com outro processamento ativo;
+3. restaura o status mínimo exigido pelo job;
+4. copia o payload original;
+5. cria uma nova `group_key` manual para não herdar o limite do grupo antigo;
+6. grava solicitante, motivo e evento anterior no payload;
+7. enfileira uma nova execução normal pelo Outbox.
+
+A escolha da próxima etapa só aceita transições devolvidas pelo estado real:
+
+- YITF enquanto existir artigo pendente;
+- recepção quando o pedido e os pré-requisitos YITF estiverem confirmados;
+- faturamento quando existir recepção e o pagamento não for no cartão.
+
+O backend consulta novamente os pré-requisitos. A interface não altera
+status para simular uma operação: o job correspondente precisa executar e
+confirmar no Sage X3.
 
 ## 12. Diagramas
 
@@ -739,9 +844,12 @@ flowchart TD
     H[Ação UPDATE_ALL_ITEMS] --> L[Evento update_order]
     J --> M[create_product]
     M --> N[order_created]
-    G --> O[receipt_created]
-    L --> O
-    N --> O
+    G --> Y{Uso e consumo?}
+    L --> Y
+    N --> O[receipt_created]
+    Y -- Sim --> Z[ensure_product_establishment]
+    Y -- Não --> O
+    Z --> O
     O --> P[Recepção no X3]
     P --> Q[Pagamento no cartão?]
     Q -- Sim --> R[PROCESS_COMPLETED]
@@ -754,18 +862,24 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    A[process_item] --> B[Consultar ITMMASTER por NCM]
+    A[process_item] --> A1{ITMREF já persistido?}
+    A1 -- Sim --> G[reutiliza artigo]
+    A1 -- Não --> B[Consultar ITMMASTER por NCM]
     B --> C{Artigo encontrado?}
     C -- Não --> D[YITM]
     D --> E{ITMREF válido?}
     E -- Não --> F[Falha; não chamar YITF]
-    E -- Sim --> G{Uso e consumo?}
+    E -- Sim --> P[Persistir ITMREF + status YITF]
     C -- Sim --> G
-    G -- Não --> H[save_match_result]
-    G -- Sim --> I[YITF com ITMREF + STOFCY]
-    I --> J{YITF confirmado ou já cadastrado?}
-    J -- Não --> K[Falha; job não avança]
-    J -- Sim --> H
+    G --> P
+    P --> H[Salvar associação do item]
+    H --> I{Uso e consumo?}
+    I -- Não --> J[receipt_created]
+    I -- Sim --> K[ensure_product_establishment]
+    K --> L[YITF com ITMREF + STOFCY]
+    L --> M{Confirmado ou já cadastrado?}
+    M -- Não --> N[ERROR; retry sem novo YITM]
+    M -- Sim --> O[receipt_created]
 ```
 
 ### 12.4 Outbox e workers
@@ -832,6 +946,12 @@ flowchart LR
 | Como o YITF é montado | `app/modules/purchase_order/integrations/x3/mapper.py` | `product_to_yitf_param_xml()` |
 | Como a resposta do YITF é interpretada | `app/modules/purchase_order/integrations/x3/parser.py` | `parse_yitf_response()` |
 | Como o artigo é associado ao estabelecimento | `app/modules/purchase_order/service.py` | `ensure_product_in_establishment()` |
+| Como garantir YITF antes da recepção | `app/workers/jobs.py` | `ensure_product_establishment()` e guarda em `receipt_created()` |
+| Como persistir/reutilizar o ITMREF | `app/modules/xml_import/repository.py` | `save_yitm_product()` e `get_by_item()` |
+| Como montar o fluxo visual da nota | `app/modules/tracking/service.py` | `build_processing_flow()` |
+| Como listar próximas etapas permitidas | `app/modules/tracking/service.py` | `build_available_actions()` |
+| Como reprocessar uma etapa | `app/modules/xml_import/api.py` | `reprocess_flow()` |
+| Como iniciar uma etapa manualmente | `app/modules/xml_import/api.py` | `advance_flow()` |
 | Como um pedido é criado | `app/modules/purchase_order/service.py` | `create_order()` |
 | Como o YPOH é montado | `app/modules/purchase_order/integrations/x3/mapper.py` | `build_ypoh_object_xml()` |
 | Como um pedido é atualizado | `app/workers/jobs.py` | `update_order()` |
@@ -851,6 +971,9 @@ flowchart LR
 | Como a linha do tempo é montada | `app/modules/tracking/service.py` | `build_tracking_timeline()` |
 | Como o status aparece na interface | `app/core/enums/xml_import_status.py` | `resolve_front_status()` |
 | Como registrar/consultar chamadas X3 | `app/core/integrations/x3.py` e `app/modules/integration_monitoring/` | `X3HttpClient` e `X3IntegrationService` |
+| Como identificar XML, JSON ou texto | `app/modules/integration_monitoring/content.py` | `detect_content_format()` |
+| Como separar sucesso HTTP de funcional | `app/modules/integration_monitoring/content.py` | `analyze_communication_result()` |
+| Como alterar descrições de operações X3 | `app/modules/integration_monitoring/service.py` | `OPERATION_LABELS` e `_operation_context()` |
 
 ## 14. Testes
 
@@ -867,6 +990,14 @@ Os testes do YITF ficam em `test/test_yitf_integration.py` e cobrem:
 - artigo existente, retry e prevenção de YITM duplicado;
 - resposta de artigo já cadastrado no estabelecimento;
 - classificação pelos CFOPs do pedido.
+
+Outros testes relevantes:
+
+- `test/test_manual_flow_operations.py`: YITF antes da recepção,
+  reprocessamento auditado e bloqueio de avanço sem pré-requisito;
+- `test/test_integration_monitoring.py`: SOAP HTTP 200 com `status=0`,
+  identificação de XML/JSON/texto, paginação e proteção das rotas;
+- `test/test_xml.py`: mensagem simples para XML duplicado.
 
 Comandos úteis:
 

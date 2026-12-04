@@ -54,4 +54,9 @@ JOB_REGISTRY: dict[OutboxEventType, JobConfig] = {
         retry=Retry(max=2, interval=[30, 120]),
         timeout=900,
     ),
+    OutboxEventType.ENSURE_PRODUCT_ESTABLISHMENT: JobConfig(
+        fn=JOBS[OutboxEventType.ENSURE_PRODUCT_ESTABLISHMENT],
+        retry=Retry(max=2, interval=[30, 120]),
+        timeout=900,
+    ),
 }

@@ -695,6 +695,146 @@ function renderTimeline(timeline) {
   }).join('');
 }
 
+function adminMonitorToken() {
+  var token = sessionStorage.getItem('x3-monitor-token');
+  if (!token) {
+    token = window.prompt('Informe o token administrativo:') || '';
+    if (token) sessionStorage.setItem('x3-monitor-token', token);
+  }
+  return token;
+}
+
+function renderProcessingFlow(data) {
+  var stepsContainer = document.getElementById('flowSteps');
+  var summary = document.getElementById('flowSummary');
+  if (!stepsContainer || !summary) return;
+
+  var classification = data.tipo_associacao === 'uso_consumo'
+    ? 'USO E CONSUMO'
+    : data.tipo_associacao === 'convencional'
+      ? 'CONVENCIONAL'
+      : 'Classificação pendente';
+  var classificationClass = data.tipo_associacao === 'uso_consumo'
+    ? 'consumption'
+    : data.tipo_associacao === 'convencional'
+      ? 'conventional'
+      : '';
+  summary.innerHTML =
+    '<span class="flow-summary-badge ' + classificationClass + '">' +
+    escapeHtml(classification) + '</span>' +
+    '<span class="flow-summary-badge">Estabelecimento: ' +
+    escapeHtml(data.estabelecimento || 'não definido') + '</span>' +
+    '<span class="flow-summary-badge">YITF pendente: ' +
+    escapeHtml((data.yitf_items || []).filter(function (item) {
+      return item.status !== 'done';
+    }).length) + ' artigo(s)</span>';
+
+  var icons = {
+    completed: 'fa-check',
+    current: 'fa-spinner fa-spin',
+    waiting: 'fa-clock',
+    retry: 'fa-rotate-right',
+    error: 'fa-triangle-exclamation',
+    not_applicable: 'fa-minus'
+  };
+  var flowHtml = (data.flow || []).map(function (step) {
+    return '<div class="flow-step ' + escapeHtml(step.status) + '">' +
+      '<span class="flow-step-icon"><i class="fas ' +
+      (icons[step.status] || 'fa-circle') + '"></i></span>' +
+      '<div><strong>' + escapeHtml(step.title) + '</strong>' +
+      '<p>' + escapeHtml(step.description || '') + '</p>' +
+      (step.error ? '<div class="flow-step-error">' +
+        escapeHtml(step.error) + '</div>' : '') + '</div>' +
+      (step.technical_code ? '<code>' + escapeHtml(step.technical_code) +
+        '</code>' : '') + '</div>';
+  }).join('');
+  if (data.tipo_associacao === 'uso_consumo' && (data.yitf_items || []).length) {
+    flowHtml += '<div class="yitf-item-list"><h3>Artigos monitorados no YITF</h3>' +
+      data.yitf_items.map(function (item) {
+        return '<div class="yitf-item-row">' +
+          '<div><strong>' + escapeHtml(item.itmref || 'Sem ITMREF') + '</strong>' +
+          '<span>' + escapeHtml(item.description || 'Artigo sem descrição') + '</span>' +
+          (item.error ? '<small>' + escapeHtml(item.error) + '</small>' : '') + '</div>' +
+          '<span class="yitf-state ' + escapeHtml(item.status) + '">' +
+          escapeHtml(item.status === 'done' ? 'Concluído' :
+            item.status === 'error' ? 'Erro' :
+            item.status === 'processing' ? 'Em andamento' :
+            item.status === 'pending' ? 'Pendente' : 'Não aplicável') +
+          '</span></div>';
+      }).join('') + '</div>';
+  }
+  stepsContainer.innerHTML = flowHtml;
+}
+
+function renderAdminFlow(data) {
+  var section = document.getElementById('adminFlowSection');
+  var container = document.getElementById('adminFlowActions');
+  var actions = data.available_actions || [];
+  if (!section || !container) return;
+  section.classList.toggle('hidden', actions.length === 0);
+  container.innerHTML = actions.map(function (action) {
+    return '<button type="button" class="' + escapeHtml(action.action) + '" ' +
+      'data-flow-action="' + escapeHtml(action.action) + '" ' +
+      'data-event-type="' + escapeHtml(action.event_type || '') + '" ' +
+      'data-event-id="' + escapeHtml(action.event_id || '') + '">' +
+      '<i class="fas ' + (action.action === 'reprocess' ? 'fa-rotate-right' : 'fa-play') +
+      '"></i> ' + escapeHtml(action.label) + '</button>';
+  }).join('');
+  container.querySelectorAll('[data-flow-action]').forEach(function (button) {
+    button.addEventListener('click', function () {
+      executeAdminFlowAction({
+        action: button.dataset.flowAction,
+        eventType: button.dataset.eventType,
+        eventId: button.dataset.eventId || null,
+        label: button.textContent.trim()
+      });
+    });
+  });
+}
+
+async function executeAdminFlowAction(action) {
+  var requestedBy = document.getElementById('adminRequestedBy').value.trim();
+  if (!requestedBy) {
+    showToast('warning', 'Responsável obrigatório',
+      'Informe quem está solicitando a operação.');
+    document.getElementById('adminRequestedBy').focus();
+    return;
+  }
+  var confirmed = window.confirm(
+    action.label + '\n\nA operação será executada como uma nova etapa do Outbox. Confirmar?'
+  );
+  if (!confirmed) return;
+  var endpoint = action.action === 'reprocess'
+    ? '/api/v1/xml/validacao/' + currentXmlId + '/reprocess'
+    : '/api/v1/xml/validacao/' + currentXmlId + '/advance';
+  var body = action.action === 'reprocess'
+    ? {
+        requested_by: requestedBy,
+        event_id: action.eventId ? Number(action.eventId) : null
+      }
+    : {
+        requested_by: requestedBy,
+        event_type: action.eventType
+      };
+  var response = await fetch(endpoint, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Monitor-Token': adminMonitorToken()
+    },
+    body: JSON.stringify(body)
+  });
+  var result = await response.json().catch(function () { return {}; });
+  if (!response.ok) {
+    showToast('error', 'Operação bloqueada',
+      result.detail || 'Não foi possível executar a etapa.');
+    return;
+  }
+  showToast('success', 'Etapa agendada',
+    result.message || 'A nova execução foi criada no Outbox.');
+  setTimeout(function () { initValidation(currentXmlId); }, 800);
+}
+
 function formatDuration(milliseconds) {
   var seconds = Math.max(0, Math.round(Number(milliseconds) / 1000));
   if (seconds < 60) return seconds + ' s';
@@ -898,6 +1038,8 @@ function loadValidationData(data) {
 
   // Renderizar componentes
   renderStatus(validationResult);
+  renderProcessingFlow(data);
+  renderAdminFlow(data);
   renderTimeline(data.timeline || []);
   renderComparison(data.xml, data.erp, data.found);
   renderTotals(data.xml, data.erp, data.found);

@@ -47,6 +47,7 @@ async def list_integrations(
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
     session: AsyncSession = Depends(get_session),
+    _admin: None = Depends(require_x3_monitor_access),
 ):
     """Lista metadados das tentativas de comunicação com o X3."""
     return await X3IntegrationService(session).list(
@@ -66,6 +67,7 @@ async def list_integrations(
 async def list_tracking_integrations(
     tracking_id: int,
     session: AsyncSession = Depends(get_session),
+    _admin: None = Depends(require_x3_monitor_access),
 ):
     """Lista chamadas relacionadas a uma nota."""
     return await X3IntegrationService(session).list_for_tracking(tracking_id)

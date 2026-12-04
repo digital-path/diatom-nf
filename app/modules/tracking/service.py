@@ -1,6 +1,6 @@
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.enums.pedido import OrderSearchStatus
+from app.core.enums.pedido import OrderSearchStatus, TipoAssociacao, YitfStatus
 from app.core.enums.fiscal_status import FiscalDocumentStatus
 from app.core.enums.fiscal_status import STATUS_LABELS_PT
 from app.core.enums.xml_import_status import resolve_front_status
@@ -10,7 +10,12 @@ from app.modules.outbox.model import OutBoxEventModel, OutboxStatus
 from app.shared.models.tracking import DocumentTrackingModel
 from app.shared.services.base import BaseService
 from app.shared.services.document_counter_service import DocumentCounterService
-from app.modules.tracking.schemas.domain import TimelineItemSchema
+from app.modules.tracking.schemas.domain import (
+    ManualFlowActionSchema,
+    ProcessingFlowStepSchema,
+    TimelineItemSchema,
+    YitfItemSchema,
+)
 
 ORDER_SEARCH_STATUS_LABELS = {
     OrderSearchStatus.AGUARDANDO_PESQUISA: "Aguardando pesquisa",
@@ -52,6 +57,7 @@ EVENT_DESCRIPTIONS = {
     "create_product": "Cadastrando ou localizando produtos no Sage X3.",
     "order_created": "Criando o pedido de compra no Sage X3.",
     "update_order": "Atualizando a composição dos itens do pedido.",
+    "ensure_product_establishment": "Associando artigos ao estabelecimento (YITF).",
     "receipt_created": "Enviando ou localizando a recepção no Sage X3.",
     "billing_created": "Processando o faturamento no Sage X3.",
 }
@@ -117,6 +123,20 @@ def tracking_to_dict(
         tracking,
         latest_event,
     )
+    yitf_items = build_yitf_items(tracking)
+    yitf_pending = sum(
+        1 for item in yitf_items if item.status != YitfStatus.DONE.value
+    )
+    purchase_order_type = (
+        getattr(tracking.purchase_order, "tipo_associacao", None)
+        if tracking.purchase_order
+        else None
+    )
+    tipo_associacao = getattr(
+        purchase_order_type,
+        "value",
+        purchase_order_type,
+    )
     return {
         "id": tracking.id,
         "numero": tracking.xml_import.numero_nfe,
@@ -135,6 +155,9 @@ def tracking_to_dict(
         "pedido_encontrado": found,
         "pedido_status": order_status.value,
         "pedido_status_label": ORDER_SEARCH_STATUS_LABELS[order_status],
+        "tipo_associacao": tipo_associacao,
+        "estabelecimento": getattr(tracking.xml_import, "estabelecimento", None),
+        "yitf_pending_items": yitf_pending,
         "fornecedor": tracking.xml_import.razao_social_emissor,
         "cnpj": tracking.xml_import.cnpj_emissor,
         "valor_total": tracking.xml_import.valor_total_nfe,
@@ -160,6 +183,7 @@ def build_tracking_timeline(
             "order_created",
             "update_order",
         ],
+        "yitf": ["ensure_product_establishment"],
         "reception": ["receipt_created"],
         "billing": ["billing_created"],
     }
@@ -182,6 +206,7 @@ def build_tracking_timeline(
         ("document", "Leitura do documento", "XML interpretado e itens validados."),
         ("order_search", "Pesquisa no X3", "Consulta de pedidos do fornecedor."),
         ("order", "Pedido", "Associação, criação ou atualização do pedido."),
+        ("yitf", "Associação ao estabelecimento", "Garantia do YITF antes da recepção."),
         ("reception", "Recepção", "Envio e confirmação da recepção no Sage X3."),
         ("billing", "Faturamento", "Criação e validação do faturamento."),
         ("completed", "Conclusão", "Processo fiscal concluído."),
@@ -251,6 +276,32 @@ def build_tracking_timeline(
                 )
             )
             continue
+        if stage == "yitf" and not tracking.purchase_order:
+            timeline.append(
+                TimelineItemSchema(
+                    stage=stage,
+                    title=title,
+                    status="waiting",
+                    description=(
+                        "YITF será avaliado após a classificação do pedido."
+                    ),
+                )
+            )
+            continue
+        if (
+            stage == "yitf"
+            and tracking.purchase_order.tipo_associacao
+            != TipoAssociacao.USO_CONSUMO
+        ):
+            timeline.append(
+                TimelineItemSchema(
+                    stage=stage,
+                    title=title,
+                    status="not_applicable",
+                    description="YITF não se aplica a pedidos convencionais.",
+                )
+            )
+            continue
         if not related:
             timeline.append(
                 TimelineItemSchema(
@@ -317,6 +368,367 @@ def build_tracking_timeline(
             )
         )
     return timeline
+
+
+def _events_of_type(
+    events: list[OutBoxEventModel],
+    *event_types: str,
+) -> list[OutBoxEventModel]:
+    selected = {event_type for event_type in event_types}
+    return [event for event in events if event.event_type in selected]
+
+
+def _event_state(events: list[OutBoxEventModel]) -> tuple[str, OutBoxEventModel | None]:
+    if not events:
+        return "waiting", None
+    active = [
+        event
+        for event in events
+        if event.status
+        in {OutboxStatus.PENDING, OutboxStatus.ENQUEUED, OutboxStatus.PROCESSING}
+    ]
+    if active:
+        return "current", active[0]
+    failed = [event for event in events if event.status == OutboxStatus.FAILED]
+    if failed:
+        return "retry", failed[0]
+    abandoned = [event for event in events if event.status == OutboxStatus.ABANDONED]
+    if abandoned:
+        return "error", abandoned[0]
+    processed = [event for event in events if event.status == OutboxStatus.PROCESSED]
+    if processed:
+        return "completed", processed[0]
+    return "waiting", events[0]
+
+
+def build_yitf_items(tracking: DocumentTrackingModel) -> list[YitfItemSchema]:
+    items = []
+    for item in tracking.xml_import.items:
+        match = item.match_result
+        if match is None:
+            continue
+        items.append(
+            YitfItemSchema(
+                xml_item_id=item.id,
+                description=item.product_description or match.nome,
+                itmref=match.item_referencia,
+                status=match.yitf_status.value,
+                error=match.yitf_error,
+            )
+        )
+    return items
+
+
+def build_processing_flow(
+    tracking: DocumentTrackingModel,
+    events: list[OutBoxEventModel],
+) -> list[ProcessingFlowStepSchema]:
+    """Monta o fluxo detalhado usando estado persistido e eventos reais."""
+    yitf_items = build_yitf_items(tracking)
+    tipo_associacao = (
+        tracking.purchase_order.tipo_associacao
+        if tracking.purchase_order
+        else None
+    )
+    matches = [item for item in tracking.xml_import.items if item.match_result]
+    order_search_state, order_search_event = _event_state(
+        _events_of_type(events, "find_purchase_order")
+    )
+    association_state, association_event = _event_state(
+        _events_of_type(
+            events,
+            "validate_selected_purchase_order",
+            "create_product",
+            "update_order",
+        )
+    )
+    yitf_state, yitf_event = _event_state(
+        _events_of_type(events, "ensure_product_establishment")
+    )
+    reception_state, reception_event = _event_state(
+        _events_of_type(events, "receipt_created")
+    )
+    billing_state, billing_event = _event_state(
+        _events_of_type(events, "billing_created")
+    )
+
+    if tracking.purchase_order:
+        order_search_state = "completed"
+    if matches:
+        association_state = "completed"
+    if tipo_associacao == TipoAssociacao.CONVENCIONAL:
+        yitf_state = "not_applicable"
+        yitf_event = None
+    elif tipo_associacao == TipoAssociacao.USO_CONSUMO and yitf_items:
+        statuses = {item.status for item in yitf_items}
+        if statuses == {YitfStatus.DONE.value}:
+            yitf_state = "completed"
+        elif YitfStatus.ERROR.value in statuses:
+            yitf_state = "error"
+        elif YitfStatus.PROCESSING.value in statuses:
+            yitf_state = "current"
+        elif YitfStatus.PENDING.value in statuses:
+            yitf_state = "current"
+    if tracking.reception:
+        reception_state = "completed"
+    if tracking.credit_card_payment:
+        billing_state = "not_applicable"
+    if tracking.billing:
+        billing_state = (
+            "completed"
+            if tracking.status == FiscalDocumentStatus.PROCESS_COMPLETED
+            else "current"
+        )
+
+    steps = [
+        ProcessingFlowStepSchema(
+            key="received",
+            title="Recebimento do XML",
+            status="completed",
+            description="Documento fiscal recebido pela aplicação.",
+            started_at=tracking.created_at,
+            finished_at=tracking.created_at,
+        ),
+        ProcessingFlowStepSchema(
+            key="document",
+            title="Leitura e validação do documento",
+            status=(
+                "completed"
+                if tracking.status != FiscalDocumentStatus.RECEIVED
+                else "current"
+            ),
+            description="Extração do cabeçalho, itens e dados fiscais da NF-e.",
+        ),
+        ProcessingFlowStepSchema(
+            key="supplier",
+            title="Identificação do fornecedor",
+            status=(
+                "completed"
+                if tracking.xml_import.codigo_fornecedor
+                else "current"
+            ),
+            description="Localização ou cadastro do fornecedor no Sage X3.",
+            technical_code="YVSPYT1 / YBPS",
+        ),
+        ProcessingFlowStepSchema(
+            key="establishment",
+            title="Localização do estabelecimento",
+            status=(
+                "completed" if tracking.xml_import.estabelecimento else "current"
+            ),
+            description=tracking.xml_import.estabelecimento
+            or "Aguardando definição do estabelecimento.",
+            technical_code="YVSPYT8",
+        ),
+        ProcessingFlowStepSchema(
+            key="order_search",
+            title="Pesquisa e associação do pedido",
+            status=order_search_state,
+            description=EVENT_DESCRIPTIONS["find_purchase_order"],
+            technical_code="YVSPYT2 / YVSPYT5",
+            started_at=order_search_event.created_at if order_search_event else None,
+            finished_at=(
+                order_search_event.processed_at if order_search_event else None
+            ),
+            error=(
+                order_search_event.error_message if order_search_event else None
+            ),
+        ),
+        ProcessingFlowStepSchema(
+            key="classification",
+            title="Classificação do pedido",
+            status="completed" if tipo_associacao else "waiting",
+            description=(
+                "Uso e consumo"
+                if tipo_associacao == TipoAssociacao.USO_CONSUMO
+                else "Convencional"
+                if tipo_associacao == TipoAssociacao.CONVENCIONAL
+                else "Aguardando classificação pelas linhas do pedido."
+            ),
+            technical_code="CFOPs das linhas do pedido",
+        ),
+        ProcessingFlowStepSchema(
+            key="association",
+            title="Associação dos itens",
+            status=association_state,
+            description=(
+                f"{len(matches)} item(ns) associados ao pedido."
+                if matches
+                else "Aguardando associação dos itens."
+            ),
+            started_at=(
+                association_event.created_at if association_event else None
+            ),
+            finished_at=(
+                association_event.processed_at if association_event else None
+            ),
+            error=(
+                association_event.error_message if association_event else None
+            ),
+        ),
+        ProcessingFlowStepSchema(
+            key="articles",
+            title="Cadastro ou localização dos artigos",
+            status="completed" if matches else "waiting",
+            description="ITMREF confirmado para os itens da nota.",
+            technical_code="YITM quando necessário",
+        ),
+        ProcessingFlowStepSchema(
+            key="yitf",
+            title="Associação dos artigos ao estabelecimento",
+            status=yitf_state,
+            description=(
+                "YITF não se aplica a pedidos convencionais."
+                if yitf_state == "not_applicable"
+                else f"{len(yitf_items)} artigo(s) monitorados no YITF."
+            ),
+            technical_code="YITF",
+            started_at=yitf_event.created_at if yitf_event else None,
+            finished_at=yitf_event.processed_at if yitf_event else None,
+            error=yitf_event.error_message if yitf_event else None,
+        ),
+        ProcessingFlowStepSchema(
+            key="reception",
+            title="Recepção no Sage X3",
+            status=reception_state,
+            description=EVENT_DESCRIPTIONS["receipt_created"],
+            technical_code="YPTH",
+            started_at=reception_event.created_at if reception_event else None,
+            finished_at=(
+                reception_event.processed_at if reception_event else None
+            ),
+            error=reception_event.error_message if reception_event else None,
+        ),
+        ProcessingFlowStepSchema(
+            key="billing",
+            title="Faturamento no Sage X3",
+            status=billing_state,
+            description=(
+                "Faturamento não se aplica a pagamento no cartão."
+                if billing_state == "not_applicable"
+                else EVENT_DESCRIPTIONS["billing_created"]
+            ),
+            technical_code="YPIH",
+            started_at=billing_event.created_at if billing_event else None,
+            finished_at=billing_event.processed_at if billing_event else None,
+            error=billing_event.error_message if billing_event else None,
+        ),
+        ProcessingFlowStepSchema(
+            key="sage_iva",
+            title="Validação do faturamento no Sage IVA",
+            status=(
+                "not_applicable"
+                if tracking.credit_card_payment
+                else "completed"
+                if tracking.status == FiscalDocumentStatus.PROCESS_COMPLETED
+                else "current"
+                if tracking.billing
+                else "waiting"
+            ),
+            description="Validação fiscal do faturamento criado.",
+            technical_code="YVALIDFAT",
+        ),
+        ProcessingFlowStepSchema(
+            key="completed",
+            title="Nota finalizada",
+            status=(
+                "completed"
+                if tracking.status == FiscalDocumentStatus.PROCESS_COMPLETED
+                else "error"
+                if tracking.status == FiscalDocumentStatus.ERROR
+                else "waiting"
+            ),
+            description="Processamento fiscal concluído.",
+        ),
+    ]
+    return steps
+
+
+def build_available_actions(
+    tracking: DocumentTrackingModel,
+    events: list[OutBoxEventModel],
+) -> list[ManualFlowActionSchema]:
+    """Lista reprocessamento e próximos jobs permitidos pelo estado atual."""
+    active = [
+        event
+        for event in events
+        if event.status
+        in {OutboxStatus.PENDING, OutboxStatus.ENQUEUED, OutboxStatus.PROCESSING}
+    ]
+    if active:
+        return []
+
+    actions = []
+    failed = next(
+        (
+            event
+            for event in events
+            if event.status in {OutboxStatus.FAILED, OutboxStatus.ABANDONED}
+        ),
+        None,
+    )
+    if failed:
+        actions.append(
+            ManualFlowActionSchema(
+                action="reprocess",
+                event_type=failed.event_type,
+                event_id=failed.id,
+                label="Reprocessar etapa",
+                description=(
+                    f"Repetir {EVENT_DESCRIPTIONS.get(failed.event_type, failed.event_type)}"
+                ),
+            )
+        )
+
+    yitf_items = build_yitf_items(tracking)
+    yitf_pending = any(
+        item.status != YitfStatus.DONE.value for item in yitf_items
+    )
+    if tracking.purchase_order and not tracking.reception:
+        if (
+            tracking.purchase_order.tipo_associacao
+            == TipoAssociacao.USO_CONSUMO
+            and (
+                not yitf_items
+                or yitf_pending
+            )
+        ):
+            actions.append(
+                ManualFlowActionSchema(
+                    action="advance",
+                    event_type="ensure_product_establishment",
+                    label="Executar YITF",
+                    description="Associar os artigos pendentes ao estabelecimento.",
+                )
+            )
+        else:
+            actions.append(
+                ManualFlowActionSchema(
+                    action="advance",
+                    event_type="receipt_created",
+                    label="Iniciar recepção",
+                    description="Criar ou localizar a recepção no Sage X3.",
+                )
+            )
+    elif tracking.reception and not tracking.billing and not tracking.credit_card_payment:
+        actions.append(
+            ManualFlowActionSchema(
+                action="advance",
+                event_type="billing_created",
+                label="Iniciar faturamento",
+                description="Criar ou localizar o faturamento e validar no Sage IVA.",
+            )
+        )
+    elif tracking.billing and tracking.status != FiscalDocumentStatus.PROCESS_COMPLETED:
+        actions.append(
+            ManualFlowActionSchema(
+                action="advance",
+                event_type="billing_created",
+                label="Revalidar faturamento",
+                description="Repetir a verificação do faturamento e o envio ao Sage IVA.",
+            )
+        )
+    return actions
 
 
 class TrackingService(BaseService):

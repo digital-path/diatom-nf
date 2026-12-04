@@ -74,3 +74,22 @@ class PurchaseOrderItemsResponseSchema(BaseModel):
     )
     ambiguous: bool = False
     issues: list[dict] = Field(default_factory=list)
+
+
+class ReprocessFlowRequest(BaseModel):
+    requested_by: str = Field(min_length=3, max_length=100)
+    reason: str | None = Field(default=None, max_length=500)
+    event_id: int | None = None
+
+
+class AdvanceFlowRequest(BaseModel):
+    requested_by: str = Field(min_length=3, max_length=100)
+    event_type: str = Field(min_length=3, max_length=50)
+    reason: str | None = Field(default=None, max_length=500)
+
+
+class AdminFlowOperationResponse(BaseModel):
+    success: bool
+    message: str
+    event_id: int
+    event_type: str

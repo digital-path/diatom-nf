@@ -428,10 +428,14 @@ async function submitFiles() {
       item.querySelector('.processing-item-status').textContent = file.uploadMessage;
 
       // Store error details
+      const isDuplicate = file.uploadMessage ===
+        'Esta nota fiscal já está cadastrada no sistema.';
       uploadErrors.push({
         filename: file.name,
         message: file.uploadMessage,
-        details: result.data ? JSON.stringify(result.data, null, 2) : null
+        details: !isDuplicate && result.data
+          ? JSON.stringify(result.data, null, 2)
+          : null
       });
     }
 

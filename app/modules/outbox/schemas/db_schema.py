@@ -19,6 +19,9 @@ class OutBoxPayload(BaseModel):
     ref: str | None = None
     purchase_order: str | None = None
     operacao_fiscal: str | None = None
+    requested_by: str | None = None
+    request_reason: str | None = None
+    previous_event_id: int | None = None
 
 
 class OutboxEventCreate(BaseModel):

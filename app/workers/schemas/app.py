@@ -45,6 +45,7 @@ class ProductRow(ProductBase):
     """
 
     code: str | None = None
+    item_id: int | None = None
     unidade: str | None = None
     ncm: str | None = None
 

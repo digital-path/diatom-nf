@@ -26,8 +26,12 @@ class TrackingRepository(BaseRepository):
 
     async def get_all(self) -> list[DocumentTrackingModel]:
         stmt = select(DocumentTrackingModel).options(
-            selectinload(DocumentTrackingModel.xml_import),
+            selectinload(DocumentTrackingModel.xml_import)
+            .selectinload(XMLImportModel.items)
+            .selectinload(XMLImportItems.match_result),
             selectinload(DocumentTrackingModel.purchase_order),
+            selectinload(DocumentTrackingModel.reception),
+            selectinload(DocumentTrackingModel.billing),
         )
         result = await self.session.execute(stmt)
         return result.scalars().all()

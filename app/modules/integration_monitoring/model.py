@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import DateTime, Index, Integer, String, Text, func
+from sqlalchemy import Boolean, DateTime, Index, Integer, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -40,6 +40,10 @@ class X3IntegrationLogModel(Base):
     content_type: Mapped[str | None] = mapped_column(String(255), nullable=True)
     request_payload: Mapped[str | None] = mapped_column(Text, nullable=True)
     response_payload: Mapped[str | None] = mapped_column(Text, nullable=True)
+    request_format: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    response_format: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    http_success: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    functional_success: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     http_status: Mapped[int | None] = mapped_column(Integer, nullable=True)
     duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     exception: Mapped[str | None] = mapped_column(Text, nullable=True)

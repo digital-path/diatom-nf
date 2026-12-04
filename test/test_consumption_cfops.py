@@ -542,6 +542,7 @@ async def test_update_order_is_idempotent_and_removes_original_after_insert(
         linha=1000,
         item_referencia="GENERICO",
         codigo_fornecedor="FOR001",
+        codigo_fiscal="1556",
     )
     x3_state = [generic]
     operations = []
@@ -568,6 +569,16 @@ async def test_update_order_is_idempotent_and_removes_original_after_insert(
     class FakeMatcher:
         async def match_itens(self, payload):
             return list(x3_state)
+
+        def classificar_uso_consumo(self, items):
+            return (
+                TipoAssociacao.USO_CONSUMO
+                if any(
+                    getattr(item, "codigo_fiscal", None) == "1556"
+                    for item in items
+                )
+                else TipoAssociacao.CONVENCIONAL
+            )
 
         def _valor_monetario(self, value):
             return _money(value)
@@ -674,7 +685,7 @@ async def test_update_order_is_idempotent_and_removes_original_after_insert(
         ("add", f"P{item.id}") for item in items
     ] + [("remove", 1000)]
     assert len(created_events) == 1
-    assert created_events[0].event_type == "receipt_created"
+    assert created_events[0].event_type == "ensure_product_establishment"
     assert tracking.status == FiscalDocumentStatus.ORDER_CREATED
 
     operations.clear()

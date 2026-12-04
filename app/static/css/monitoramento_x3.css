@@ -14,12 +14,21 @@
 .monitor-list-card { background: #fff; border: 1px solid var(--app-border); border-radius: 14px; overflow: hidden; }
 .monitor-list-header { align-items: center; border-bottom: 1px solid var(--app-border); display: flex; justify-content: space-between; padding: 16px 20px; }
 .monitor-list-header span { color: var(--app-muted); font-size: .8rem; }
+.monitor-list-tools { align-items: center; display: flex; gap: 18px; }
+.monitor-list-tools label { align-items: center; color: var(--app-muted); display: flex; font-size: .8rem; gap: 7px; }
+.monitor-list-tools select { padding: 7px 9px; }
 .monitor-table-wrap { overflow: auto; }
 .monitor-table { border-collapse: collapse; width: 100%; }
 .monitor-table th, .monitor-table td { border-bottom: 1px solid var(--app-border); padding: 13px 16px; text-align: left; white-space: nowrap; }
 .monitor-table tbody tr { cursor: pointer; }
 .monitor-table tbody tr:hover { background: #f8fbff; }
 .monitor-empty { color: var(--app-muted); padding: 36px; text-align: center; }
+.monitor-pagination { align-items: center; border-top: 1px solid var(--app-border); display: flex; gap: 16px; justify-content: flex-end; padding: 14px 18px; }
+.monitor-pagination span { color: var(--app-muted); font-size: .82rem; }
+.operation-cell { display: flex; flex-direction: column; gap: 3px; }
+.operation-cell strong { color: var(--app-text); font-size: .84rem; }
+.operation-cell code { color: var(--app-blue); font-size: .72rem; }
+.operation-cell small { color: var(--app-muted); font-size: .7rem; }
 .http-badge { border-radius: 999px; font-size: .72rem; font-weight: 700; padding: 5px 9px; }
 .http-success { background: #d1fadf; color: #05603a; }
 .http-error { background: #fee4e2; color: #b42318; }

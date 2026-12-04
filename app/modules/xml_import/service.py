@@ -2600,6 +2600,42 @@ class MatchResultService(BaseService):
 
         return await self.repo.save_match_result(item_id, data)
 
+    async def get_by_item(self, item_id: int):
+        """Retorna o vínculo persistido de um item, quando existir."""
+        return await self.repo.get_by_item(item_id)
+
+    async def save_yitm_product(
+        self,
+        *,
+        item_id: int,
+        item_reference: str,
+        name: str,
+        quantity,
+        yitf_status,
+    ):
+        """Persiste o ITMREF do YITM antes de qualquer nova chamada de integração."""
+        return await self.repo.save_yitm_product(
+            item_id=item_id,
+            item_reference=item_reference,
+            name=name,
+            quantity=quantity,
+            yitf_status=yitf_status,
+        )
+
+    async def update_yitf_status(
+        self,
+        *,
+        item_ids: list[int],
+        status,
+        error: str | None = None,
+    ) -> int:
+        """Atualiza em lote o estado da associação dos itens ao estabelecimento."""
+        return await self.repo.update_yitf_status(
+            item_ids=item_ids,
+            status=status,
+            error=error,
+        )
+
     async def list_by_xml_import(self, xml_import_id: int):
         """
         Lista as associações manuais ou automáticas já persistidas.
